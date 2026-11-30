@@ -38,22 +38,31 @@ ALLOWED_HOSTS = [
 # Application definition
 
 INSTALLED_APPS = [
+    'unfold',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    # Antes de staticfiles: runserver deja de servir estáticos y lo hace WhiteNoise,
+    # igual que en producción.
+    'whitenoise.runserver_nostatic',
     'django.contrib.staticfiles',
+    'django_htmx',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise sirve los estáticos desde Gunicorn; va justo después de SecurityMiddleware.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # Agrega request.htmx para distinguir pedidos de HTMX y responder con un partial.
+    'django_htmx.middleware.HtmxMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -61,7 +70,8 @@ ROOT_URLCONF = 'config.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        # Plantillas globales de la tienda (base.html, parciales compartidos, etc.).
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -112,9 +122,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = 'es-ar'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'America/Argentina/Buenos_Aires'
 
 USE_I18N = True
 
@@ -125,6 +135,50 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Destino de collectstatic (ignorado en git y en la imagen).
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Storage
+# https://docs.djangoproject.com/en/6.1/ref/settings/#storages
+
+# Fotos de productos (media): con R2_BUCKET van a Cloudflare R2 (producción);
+# sin R2_BUCKET se guardan en disco local, en media/ (desarrollo). Ver ADR 0004.
+# Este bucket es público: los comprobantes de pago NO van acá (van a un bucket privado).
+if os.environ.get('R2_BUCKET'):
+    default_storage = {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': os.environ['R2_BUCKET'],
+            'endpoint_url': os.environ['R2_ENDPOINT_URL'],
+            'access_key': os.environ['R2_ACCESS_KEY_ID'],
+            'secret_key': os.environ['R2_SECRET_ACCESS_KEY'],
+            # Subdominio propio (img.<dominio>); nunca la URL r2.dev.
+            'custom_domain': os.environ['R2_PUBLIC_DOMAIN'],
+            'region_name': 'auto',
+            'signature_version': 's3v4',
+            # URLs públicas sin firma, porque el bucket es público.
+            'querystring_auth': False,
+            # Si se sube otra foto con el mismo nombre, no pisa la anterior.
+            'file_overwrite': False,
+        },
+    }
+else:
+    default_storage = {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    }
+
+STORAGES = {
+    'default': default_storage,
+    # Comprime (gzip/brotli) y agrega un hash al nombre para poder cachearlos para siempre.
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
+
+# En desarrollo se usan para guardar y servir media/ local (ver config/urls.py).
+# Con R2, las URLs las arma el storage con R2_PUBLIC_DOMAIN.
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # Email

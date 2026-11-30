@@ -21,9 +21,11 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 
 ## Flujo de trabajo
 - Al empezar una sesión: correr `gh issue list` y proponer el próximo issue del milestone abierto.
-- Una rama por issue: `feat/<número>-<descripcion-corta>` (o `fix/`, `docs/`).
+- Claude Code puede crear issues (mostrando antes el texto), crear la rama y escribir el código.
+- Claude Code NO hace commits, push ni PR. Trabaja un ítem de la checklist por vez, frena, muestra qué archivos cambió y propone el mensaje de commit. Yo reviso con `git diff` y commiteo.
+- Una rama por issue: `tipo/<número>-<descripcion-corta>` (feat, fix, docs, chore).
 - Commits con Conventional Commits en español, ej. `feat(catalogo): agregar variantes`.
-- Al terminar: comentar en el issue qué se hizo, qué problemas aparecieron y cómo se resolvieron, y abrir el PR con `Closes #<número>`.
+- Al terminar: Claude Code verifica los criterios de aceptación y redacta el comentario del issue y la descripción del PR con `Closes #<número>`. El push y el PR los hago yo.
 - No crear ni cerrar issues sin mostrarme antes el texto.
 
 ## Producción (todavía no armada)
@@ -49,40 +51,6 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 - Fase 2 (no implementar todavía, pero no bloquearla): disponibilidad por variante, materiales con unidad y stock, receta de consumo por variante y movimientos de stock.
 - Devoluciones: los productos personalizados o hechos a pedido no tienen derecho de arrepentimiento (avisarlo en el checkout). Los productos estándar sí: 10 días y botón de arrepentimiento visible en el inicio.
 - Plata en `DecimalField(max_digits=12, decimal_places=2)`, cantidades de material en `DecimalField(max_digits=10, decimal_places=3)`, estados con `TextChoices`, borrado lógico en el catálogo.
-
-## Pendiente para el bootstrap de Django
-Todavía no existe `config/settings.py`. Al crearlo:
-- Almacenamiento (adaptar si hace falta):
-
-```python
-if os.environ.get("R2_BUCKET"):
-    default_storage = {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "bucket_name": os.environ["R2_BUCKET"],
-            "endpoint_url": os.environ["R2_ENDPOINT_URL"],
-            "access_key": os.environ["R2_ACCESS_KEY_ID"],
-            "secret_key": os.environ["R2_SECRET_ACCESS_KEY"],
-            "custom_domain": os.environ["R2_PUBLIC_DOMAIN"],
-            "region_name": "auto",
-            "signature_version": "s3v4",
-            "querystring_auth": False,
-            "file_overwrite": False,
-        },
-    }
-else:
-    default_storage = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
-
-STORAGES = {
-    "default": default_storage,
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
-}
-MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"
-```
-
-- En `config/urls.py`, servir media con `static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)` solo cuando `DEBUG` esté activo.
-- Borrar esta sección cuando esté aplicado.
 
 ## Diseño
 - Prototipo aprobado por la clienta: `docs/prototipo.html` (abrirlo en el navegador). Es la referencia de pantallas, textos y comportamiento.
