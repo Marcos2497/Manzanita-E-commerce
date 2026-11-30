@@ -21,9 +21,11 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 
 ## Flujo de trabajo
 - Al empezar una sesión: correr `gh issue list` y proponer el próximo issue del milestone abierto.
-- Una rama por issue: `feat/<número>-<descripcion-corta>` (o `fix/`, `docs/`).
+- Claude Code puede crear issues (mostrando antes el texto), crear la rama y escribir el código.
+- Claude Code NO hace commits, push ni PR. Trabaja un ítem de la checklist por vez, frena, muestra qué archivos cambió y propone el mensaje de commit. Yo reviso con `git diff` y commiteo.
+- Una rama por issue: `tipo/<número>-<descripcion-corta>` (feat, fix, docs, chore).
 - Commits con Conventional Commits en español, ej. `feat(catalogo): agregar variantes`.
-- Al terminar: comentar en el issue qué se hizo, qué problemas aparecieron y cómo se resolvieron, y abrir el PR con `Closes #<número>`.
+- Al terminar: Claude Code verifica los criterios de aceptación y redacta el comentario del issue y la descripción del PR con `Closes #<número>`. El push y el PR los hago yo.
 - No crear ni cerrar issues sin mostrarme antes el texto.
 
 ## Producción (todavía no armada)
