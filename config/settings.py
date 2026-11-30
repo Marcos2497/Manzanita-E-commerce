@@ -44,12 +44,17 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    # Antes de staticfiles: runserver deja de servir estáticos y lo hace WhiteNoise,
+    # igual que en producción.
+    'whitenoise.runserver_nostatic',
     'django.contrib.staticfiles',
     'django_htmx',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise sirve los estáticos desde Gunicorn; va justo después de SecurityMiddleware.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -129,6 +134,21 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+# Destino de collectstatic (ignorado en git y en la imagen).
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Storage
+# https://docs.djangoproject.com/en/6.1/ref/settings/#storages
+
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    # Comprime (gzip/brotli) y agrega un hash al nombre para poder cachearlos para siempre.
+    'staticfiles': {
+        'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage',
+    },
+}
 
 
 # Email
