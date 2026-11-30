@@ -49,6 +49,8 @@ INSTALLED_APPS = [
     'whitenoise.runserver_nostatic',
     'django.contrib.staticfiles',
     'django_htmx',
+    # Apps propias
+    'catalogo',
 ]
 
 MIDDLEWARE = [
