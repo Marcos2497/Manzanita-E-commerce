@@ -41,7 +41,7 @@ class BorradoLogico(models.Model):
       un ítem de pedido sigue viendo su variante aunque se haya eliminado.
     """
 
-    eliminado_en = models.DateTimeField(null=True, blank=True, editable=False)
+    eliminado_en = models.DateTimeField('eliminado el', null=True, blank=True, editable=False)
 
     objects = NoEliminadosManager()
     todos = BorradoLogicoQuerySet.as_manager()
@@ -72,7 +72,7 @@ class BorradoLogico(models.Model):
 class Categoria(BorradoLogico):
     nombre = models.CharField(max_length=80)
     slug = models.SlugField(max_length=90)
-    descripcion = models.TextField(blank=True)
+    descripcion = models.TextField('descripción', blank=True)
     imagen = models.ImageField(upload_to='categorias/', blank=True)
     orden = models.PositiveSmallIntegerField(default=0)
     activa = models.BooleanField(default=True)
@@ -80,6 +80,9 @@ class Categoria(BorradoLogico):
     actualizado_en = models.DateTimeField(auto_now=True)
 
     class Meta:
+        verbose_name = 'categoría'
+        verbose_name_plural = 'categorías'
+        ordering = ['orden', 'nombre']
         constraints = [
             models.UniqueConstraint(
                 fields=['slug'],
@@ -89,6 +92,9 @@ class Categoria(BorradoLogico):
             ),
         ]
 
+    def __str__(self):
+        return self.nombre
+
 
 class Atributo(models.Model):
     """Color, Tamaño, Material."""
@@ -97,6 +103,9 @@ class Atributo(models.Model):
     orden = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
+        verbose_name = 'atributo'
+        verbose_name_plural = 'atributos'
+        ordering = ['orden', 'nombre']
         constraints = [
             models.UniqueConstraint(
                 fields=['nombre'],
@@ -105,6 +114,9 @@ class Atributo(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return self.nombre
+
 
 class ValorAtributo(models.Model):
     """Rosa, Grande, Cuero ecológico."""
@@ -112,6 +124,7 @@ class ValorAtributo(models.Model):
     atributo = models.ForeignKey(Atributo, on_delete=models.CASCADE, related_name='valores')
     valor = models.CharField(max_length=40)
     color_hex = models.CharField(  # Solo para Color, ej. #D6286A
+        'color',
         max_length=7,
         blank=True,
         validators=[
@@ -124,6 +137,9 @@ class ValorAtributo(models.Model):
     orden = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
+        verbose_name = 'valor de atributo'
+        verbose_name_plural = 'valores de atributo'
+        ordering = ['orden', 'valor']
         constraints = [
             models.UniqueConstraint(
                 fields=['atributo', 'valor'],
@@ -131,6 +147,9 @@ class ValorAtributo(models.Model):
                 violation_error_message='Ese valor ya existe para este atributo.',
             ),
         ]
+
+    def __str__(self):
+        return self.valor
 
     def clean(self):
         super().clean()
@@ -144,10 +163,13 @@ class Personalizacion(models.Model):
     nombre = models.CharField(max_length=80)
     precio_extra = campo_plata(default=0)
     requiere_texto = models.BooleanField(default=False)
-    max_caracteres = models.PositiveSmallIntegerField(null=True, blank=True)
+    max_caracteres = models.PositiveSmallIntegerField('máximo de caracteres', null=True, blank=True)
     activa = models.BooleanField(default=True)
 
     class Meta:
+        verbose_name = 'personalización'
+        verbose_name_plural = 'personalizaciones'
+        ordering = ['nombre']
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(precio_extra__gte=0),
@@ -165,12 +187,17 @@ class Personalizacion(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return self.nombre
+
 
 class Producto(BorradoLogico):
-    categoria = models.ForeignKey(Categoria, on_delete=models.PROTECT, related_name='productos')
+    categoria = models.ForeignKey(
+        Categoria, on_delete=models.PROTECT, related_name='productos', verbose_name='categoría'
+    )
     nombre = models.CharField(max_length=120)
     slug = models.SlugField(max_length=140)
-    descripcion = models.TextField(blank=True)
+    descripcion = models.TextField('descripción', blank=True)
     # Vale para todas las variantes, salvo que la variante tenga precio propio.
     precio = campo_plata()
     # Sin derecho de arrepentimiento (art. 1116 CCyC); se avisa en el checkout.
@@ -185,6 +212,9 @@ class Producto(BorradoLogico):
     actualizado_en = models.DateTimeField(auto_now=True)
 
     class Meta:
+        verbose_name = 'producto'
+        verbose_name_plural = 'productos'
+        ordering = ['nombre']
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(precio__gte=0),
@@ -199,6 +229,9 @@ class Producto(BorradoLogico):
             ),
         ]
 
+    def __str__(self):
+        return self.nombre
+
 
 class ProductoAtributo(models.Model):
     """Por qué atributos varía cada producto. Arma los selectores de la tienda."""
@@ -207,6 +240,8 @@ class ProductoAtributo(models.Model):
     atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
 
     class Meta:
+        verbose_name = 'atributo del producto'
+        verbose_name_plural = 'atributos del producto'
         constraints = [
             models.UniqueConstraint(
                 fields=['producto', 'atributo'],
@@ -215,12 +250,19 @@ class ProductoAtributo(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return str(self.atributo)
+
 
 class ProductoPersonalizacion(models.Model):
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE)
-    personalizacion = models.ForeignKey(Personalizacion, on_delete=models.PROTECT)
+    personalizacion = models.ForeignKey(
+        Personalizacion, on_delete=models.PROTECT, verbose_name='personalización'
+    )
 
     class Meta:
+        verbose_name = 'personalización del producto'
+        verbose_name_plural = 'personalizaciones del producto'
         constraints = [
             models.UniqueConstraint(
                 fields=['producto', 'personalizacion'],
@@ -229,21 +271,29 @@ class ProductoPersonalizacion(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return str(self.personalizacion)
+
 
 class Variante(BorradoLogico):
     """Todo producto tiene al menos una variante."""
 
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name='variantes')
     # Opcional. null (no '') cuando no se carga, para que no choque con el unique.
-    sku = models.CharField(max_length=40, null=True, blank=True)
+    sku = models.CharField('SKU', max_length=40, null=True, blank=True)
     # Ids de los valores ordenados, ej. "3-7". La arma la app; vacía si el producto no tiene atributos.
-    clave_combinacion = models.CharField(max_length=100, blank=True, editable=False)
+    clave_combinacion = models.CharField(
+        'combinación', max_length=100, blank=True, editable=False
+    )
     precio = campo_plata(null=True, blank=True)  # null = usa el precio del producto
     activa = models.BooleanField(default=True)
     valores = models.ManyToManyField(ValorAtributo, through='VarianteValor', blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        verbose_name = 'variante'
+        verbose_name_plural = 'variantes'
+        ordering = ['id']
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(precio__isnull=True) | models.Q(precio__gte=0),
@@ -265,6 +315,20 @@ class Variante(BorradoLogico):
             ),
         ]
 
+    def __str__(self):
+        if self.pk is None:
+            return 'Variante nueva'
+        valores = self.descripcion_valores()
+        return f'{self.producto} ({valores})' if valores else str(self.producto)
+
+    def descripcion_valores(self):
+        """Los valores en el orden de los atributos, ej. "Rosa / Grande".
+
+        Para no hacer consultas por variante: prefetch_related('valores__atributo').
+        """
+        valores = sorted(self.valores.all(), key=lambda v: (v.atributo.orden, v.atributo.nombre))
+        return ' / '.join(v.valor for v in valores)
+
     def precio_final(self):
         """El precio propio de la variante o, si no tiene, el del producto.
 
@@ -281,6 +345,8 @@ class VarianteValor(models.Model):
     atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
 
     class Meta:
+        verbose_name = 'valor de la variante'
+        verbose_name_plural = 'valores de la variante'
         constraints = [
             models.UniqueConstraint(
                 fields=['variante', 'atributo'],
@@ -288,6 +354,9 @@ class VarianteValor(models.Model):
                 violation_error_message='La variante ya tiene un valor para ese atributo.',
             ),
         ]
+
+    def __str__(self):
+        return str(self.valor)
 
     def clean(self):
         # Completar el atributo antes de que full_clean() valide el unique (variante, atributo).
@@ -321,6 +390,14 @@ class ImagenProducto(models.Model):
     variante = models.ForeignKey(
         Variante, on_delete=models.SET_NULL, null=True, blank=True, related_name='imagenes'
     )
-    archivo = models.ImageField(upload_to='productos/')
+    archivo = models.ImageField('foto', upload_to='productos/')
     texto_alternativo = models.CharField(max_length=150, blank=True)
     orden = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'foto del producto'
+        verbose_name_plural = 'fotos del producto'
+        ordering = ['orden', 'id']
+
+    def __str__(self):
+        return self.texto_alternativo or self.archivo.name
