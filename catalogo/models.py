@@ -342,7 +342,9 @@ class VarianteValor(models.Model):
     variante = models.ForeignKey(Variante, on_delete=models.CASCADE)
     valor = models.ForeignKey(ValorAtributo, on_delete=models.PROTECT)
     # Copia del atributo del valor: habilita el unique (variante, atributo).
-    atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
+    # blank=True: lo completa clean() desde el valor (full_clean valida los campos antes de
+    # llamar a clean()). En la base sigue siendo NOT NULL.
+    atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT, blank=True)
 
     class Meta:
         verbose_name = 'valor de la variante'
