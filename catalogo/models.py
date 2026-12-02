@@ -94,6 +94,15 @@ class Atributo(models.Model):
     nombre = models.CharField(max_length=40)
     orden = models.PositiveSmallIntegerField(default=0)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['nombre'],
+                name='atributo_nombre_unico',
+                violation_error_message='Ya existe un atributo con ese nombre.',
+            ),
+        ]
+
 
 class ValorAtributo(models.Model):
     """Rosa, Grande, Cuero ecológico."""
@@ -102,6 +111,15 @@ class ValorAtributo(models.Model):
     valor = models.CharField(max_length=40)
     color_hex = models.CharField(max_length=7, blank=True)  # Solo para Color, ej. #D6286A
     orden = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['atributo', 'valor'],
+                name='valor_atributo_unico',
+                violation_error_message='Ese valor ya existe para este atributo.',
+            ),
+        ]
 
 
 class Personalizacion(models.Model):
@@ -172,10 +190,28 @@ class ProductoAtributo(models.Model):
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE)
     atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['producto', 'atributo'],
+                name='producto_atributo_unico',
+                violation_error_message='El producto ya tiene ese atributo.',
+            ),
+        ]
+
 
 class ProductoPersonalizacion(models.Model):
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE)
     personalizacion = models.ForeignKey(Personalizacion, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['producto', 'personalizacion'],
+                name='producto_personalizacion_unica',
+                violation_error_message='El producto ya tiene esa personalización.',
+            ),
+        ]
 
 
 class Variante(BorradoLogico):
@@ -219,6 +255,15 @@ class VarianteValor(models.Model):
     valor = models.ForeignKey(ValorAtributo, on_delete=models.PROTECT)
     # Copia del atributo del valor: habilita el unique (variante, atributo).
     atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['variante', 'atributo'],
+                name='variante_un_valor_por_atributo',
+                violation_error_message='La variante ya tiene un valor para ese atributo.',
+            ),
+        ]
 
 
 class ImagenProducto(models.Model):
