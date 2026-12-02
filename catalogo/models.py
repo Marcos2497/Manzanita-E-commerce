@@ -1,6 +1,7 @@
 """Modelos del catálogo. Diseño en docs/db/modelo.dbml (grupo catalogo)."""
 
 from django.db import models
+from django.utils import timezone
 
 
 def campo_plata(**kwargs):
@@ -8,7 +9,60 @@ def campo_plata(**kwargs):
     return models.DecimalField(max_digits=12, decimal_places=2, **kwargs)
 
 
-class Categoria(models.Model):
+class BorradoLogicoQuerySet(models.QuerySet):
+    def no_eliminados(self):
+        return self.filter(eliminado_en__isnull=True)
+
+    def eliminados(self):
+        return self.filter(eliminado_en__isnull=False)
+
+
+class NoEliminadosManager(models.Manager.from_queryset(BorradoLogicoQuerySet)):
+    """Manager por defecto: excluye los eliminados."""
+
+    def get_queryset(self):
+        return super().get_queryset().no_eliminados()
+
+
+class BorradoLogico(models.Model):
+    """Borrado lógico: eliminar() marca la fecha en vez de borrar la fila.
+
+    - `objects` (el manager por defecto) excluye los eliminados. También lo usan las
+      relaciones inversas, así que `producto.variantes.all()` no trae variantes eliminadas.
+    - `todos` incluye los eliminados (panel, restaurar).
+    - El acceso por FK (ej. `item.variante`) usa el manager base de Django, que no filtra:
+      un ítem de pedido sigue viendo su variante aunque se haya eliminado.
+    """
+
+    eliminado_en = models.DateTimeField(null=True, blank=True, editable=False)
+
+    objects = NoEliminadosManager()
+    todos = BorradoLogicoQuerySet.as_manager()
+
+    class Meta:
+        abstract = True
+
+    @property
+    def esta_eliminado(self):
+        return self.eliminado_en is not None
+
+    def eliminar(self):
+        self.eliminado_en = timezone.now()
+        self._guardar_borrado()
+
+    def restaurar(self):
+        self.eliminado_en = None
+        self._guardar_borrado()
+
+    def _guardar_borrado(self):
+        campos = ['eliminado_en']
+        # update_fields no actualiza un auto_now si no se lo nombra.
+        if any(f.name == 'actualizado_en' for f in self._meta.concrete_fields):
+            campos.append('actualizado_en')
+        self.save(update_fields=campos)
+
+
+class Categoria(BorradoLogico):
     nombre = models.CharField(max_length=80)
     slug = models.SlugField(max_length=90)
     descripcion = models.TextField(blank=True)
@@ -45,7 +99,7 @@ class Personalizacion(models.Model):
     activa = models.BooleanField(default=True)
 
 
-class Producto(models.Model):
+class Producto(BorradoLogico):
     categoria = models.ForeignKey(Categoria, on_delete=models.PROTECT, related_name='productos')
     nombre = models.CharField(max_length=120)
     slug = models.SlugField(max_length=140)
@@ -76,7 +130,7 @@ class ProductoPersonalizacion(models.Model):
     personalizacion = models.ForeignKey(Personalizacion, on_delete=models.PROTECT)
 
 
-class Variante(models.Model):
+class Variante(BorradoLogico):
     """Todo producto tiene al menos una variante."""
 
     producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name='variantes')
