@@ -265,6 +265,14 @@ class Variante(BorradoLogico):
             ),
         ]
 
+    def precio_final(self):
+        """El precio propio de la variante o, si no tiene, el del producto.
+
+        Lee self.producto: en listados, traer las variantes con select_related('producto')
+        para no hacer una consulta por variante.
+        """
+        return self.precio if self.precio is not None else self.producto.precio
+
 
 class VarianteValor(models.Model):
     variante = models.ForeignKey(Variante, on_delete=models.CASCADE)
