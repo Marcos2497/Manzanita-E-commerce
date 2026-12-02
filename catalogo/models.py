@@ -98,6 +98,24 @@ class Personalizacion(models.Model):
     max_caracteres = models.PositiveSmallIntegerField(null=True, blank=True)
     activa = models.BooleanField(default=True)
 
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(precio_extra__gte=0),
+                name='personalizacion_precio_extra_no_negativo',
+                violation_error_message='El precio extra no puede ser negativo.',
+            ),
+            # Ojo: en SQL un CHECK con NULL pasa, por eso se pide isnull=False explícito.
+            models.CheckConstraint(
+                condition=models.Q(requiere_texto=False)
+                | models.Q(max_caracteres__isnull=False, max_caracteres__gte=1),
+                name='personalizacion_max_caracteres_si_requiere_texto',
+                violation_error_message=(
+                    'Si la personalización requiere texto, indicá la cantidad máxima de caracteres.'
+                ),
+            ),
+        ]
+
 
 class Producto(BorradoLogico):
     categoria = models.ForeignKey(Categoria, on_delete=models.PROTECT, related_name='productos')
@@ -116,6 +134,15 @@ class Producto(BorradoLogico):
     )
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(precio__gte=0),
+                name='producto_precio_no_negativo',
+                violation_error_message='El precio no puede ser negativo.',
+            ),
+        ]
 
 
 class ProductoAtributo(models.Model):
@@ -142,6 +169,15 @@ class Variante(BorradoLogico):
     activa = models.BooleanField(default=True)
     valores = models.ManyToManyField(ValorAtributo, through='VarianteValor', blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(precio__isnull=True) | models.Q(precio__gte=0),
+                name='variante_precio_no_negativo',
+                violation_error_message='El precio de la variante no puede ser negativo.',
+            ),
+        ]
 
 
 class VarianteValor(models.Model):
