@@ -4,6 +4,11 @@ from django.db import models
 from django.utils import timezone
 
 
+# Los unique del catálogo son parciales: solo entre filas no eliminadas, así un slug
+# o un sku de algo eliminado se puede volver a usar.
+NO_ELIMINADO = models.Q(eliminado_en__isnull=True)
+
+
 def campo_plata(**kwargs):
     """Plata: DecimalField(12, 2), según el CLAUDE.md."""
     return models.DecimalField(max_digits=12, decimal_places=2, **kwargs)
@@ -71,6 +76,16 @@ class Categoria(BorradoLogico):
     activa = models.BooleanField(default=True)
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['slug'],
+                condition=NO_ELIMINADO,
+                name='categoria_slug_unico',
+                violation_error_message='Ya existe una categoría con ese slug.',
+            ),
+        ]
 
 
 class Atributo(models.Model):
@@ -142,6 +157,12 @@ class Producto(BorradoLogico):
                 name='producto_precio_no_negativo',
                 violation_error_message='El precio no puede ser negativo.',
             ),
+            models.UniqueConstraint(
+                fields=['slug'],
+                condition=NO_ELIMINADO,
+                name='producto_slug_unico',
+                violation_error_message='Ya existe un producto con ese slug.',
+            ),
         ]
 
 
@@ -176,6 +197,19 @@ class Variante(BorradoLogico):
                 condition=models.Q(precio__isnull=True) | models.Q(precio__gte=0),
                 name='variante_precio_no_negativo',
                 violation_error_message='El precio de la variante no puede ser negativo.',
+            ),
+            models.UniqueConstraint(
+                fields=['producto', 'clave_combinacion'],
+                condition=NO_ELIMINADO,
+                name='variante_combinacion_unica',
+                violation_error_message='Este producto ya tiene una variante con esa combinación.',
+            ),
+            # Los sku NULL no chocan entre sí (en PostgreSQL NULL no es igual a NULL).
+            models.UniqueConstraint(
+                fields=['sku'],
+                condition=NO_ELIMINADO,
+                name='variante_sku_unico',
+                violation_error_message='Ya existe una variante con ese SKU.',
             ),
         ]
 
