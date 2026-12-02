@@ -1,5 +1,7 @@
 """Modelos del catálogo. Diseño en docs/db/modelo.dbml (grupo catalogo)."""
 
+from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 
@@ -109,7 +111,16 @@ class ValorAtributo(models.Model):
 
     atributo = models.ForeignKey(Atributo, on_delete=models.CASCADE, related_name='valores')
     valor = models.CharField(max_length=40)
-    color_hex = models.CharField(max_length=7, blank=True)  # Solo para Color, ej. #D6286A
+    color_hex = models.CharField(  # Solo para Color, ej. #D6286A
+        max_length=7,
+        blank=True,
+        validators=[
+            RegexValidator(
+                r'^#[0-9A-Fa-f]{6}$',
+                'Escribí el color con el formato #RRGGBB, por ejemplo #D6286A.',
+            )
+        ],
+    )
     orden = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
@@ -120,6 +131,11 @@ class ValorAtributo(models.Model):
                 violation_error_message='Ese valor ya existe para este atributo.',
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        # El formato lo valida el RegexValidator del campo; acá solo se normaliza.
+        self.color_hex = self.color_hex.upper()
 
 
 class Personalizacion(models.Model):
@@ -264,6 +280,31 @@ class VarianteValor(models.Model):
                 violation_error_message='La variante ya tiene un valor para ese atributo.',
             ),
         ]
+
+    def clean(self):
+        # Completar el atributo antes de que full_clean() valide el unique (variante, atributo).
+        super().clean()
+        if self.valor_id is None:
+            return
+        if self.atributo_id is None:
+            self.atributo_id = self.valor.atributo_id
+        elif self.atributo_id != self.valor.atributo_id:
+            raise ValidationError(
+                {
+                    'valor': f'El valor «{self.valor.valor}» no es del atributo '
+                    f'«{self.atributo.nombre}».'
+                }
+            )
+
+    def save(self, *args, **kwargs):
+        # save() no llama a clean(): también se controla acá para lo que se cargue por código
+        # (comandos, tests). bulk_create y update() no pasan por save().
+        if self.valor_id is not None:
+            if self.atributo_id is None:
+                self.atributo_id = self.valor.atributo_id
+            elif self.atributo_id != self.valor.atributo_id:
+                raise ValueError('El atributo de VarianteValor no coincide con el de su valor.')
+        super().save(*args, **kwargs)
 
 
 class ImagenProducto(models.Model):
