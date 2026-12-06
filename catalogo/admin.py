@@ -3,7 +3,7 @@ from django.contrib import admin
 # Arma HTML escapando los valores, para que no se pueda inyectar HTML en el panel.
 from django.utils.html import format_html
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
-from unfold.admin import ModelAdmin, StakedInLine, TabularInline
+from unfold.admin import ModelAdmin, StackedInline, TabularInline
 
 from .models import (
     Atributo,
@@ -83,7 +83,7 @@ class ProductoPersonalizacionInline(TabularInline):
     extra = 0
 
 
-class ImagenProductoInline(StakedInLine):
+class ImagenProductoInline(StackedInline):
     """Fotos del producto como tarjetas (se leen mejor en el celular), con vistas previas y orden."""
 
     # Modelo de las fotos.
