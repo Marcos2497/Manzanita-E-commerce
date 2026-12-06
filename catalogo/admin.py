@@ -1,7 +1,8 @@
-# Registro de modelos en el panel y decoradores (@admin.register, @admin.display).
-from django.contrib import admin
+# Registro de modelos en el panel, decoradores y mensajes al usuario.
+from django.contrib import admin, messages
 # Arma HTML escapando los valores, para que no se pueda inyectar HTML en el panel.
 from django.utils.html import format_html
+from django.db import IntegrityError, transaction
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
 from unfold.admin import ModelAdmin, StackedInline, TabularInline
 
@@ -16,10 +17,107 @@ from .models import (
     ValorAtributo,
 )
 
+class EliminadosFilter(admin.SimpleListFilter):
+    """Filtro de la barra lateral: muestra los no eliminados (por defecto) o los eliminados."""
+
+    # Título del filtro en la barra lateral.
+    title = 'estado'
+    # Nombre del parámetro en la URL: ?eliminados=si
+    parameter_name = 'eliminados'
+
+    def lookups(self, request, model_admin):
+        # Opciones del filtro: (valor en la URL, texto que se ve).
+        return [('si', 'Eliminados')]
+
+    def choices(self, changelist):
+        # Reemplaza la opción "Todos" de Django, que acá sería engañosa:
+        # sin elegir nada se ven solo los no eliminados.
+        yield {
+            'selected': self.value() is None,
+            'query_string': changelist.get_query_string(remove=[self.parameter_name]),
+            'display': 'No eliminados',
+        }
+        yield {
+            'selected': self.value() == 'si',
+            'query_string': changelist.get_query_string({self.parameter_name: 'si'}),
+            'display': 'Eliminados',
+        }
+
+    def queryset(self, request, queryset):
+        # Sin elegir nada, se ocultan los eliminados.
+        if self.value() == 'si':
+            return queryset.eliminados()
+        return queryset.no_eliminados()
+
+
+class BorradoLogicoAdmin(ModelAdmin):
+    """Base para los paneles de modelos con borrado lógico (categorías y productos).
+
+    Borrar marca la fecha de eliminación en vez de borrar la fila, y la acción
+    "Restaurar" la devuelve. Así nunca se pierde un producto que ya se vendió.
+    """
+
+    # Acciones extra del listado, además de "Eliminar seleccionados".
+    actions = ['restaurar_seleccionados']
+
+    def get_queryset(self, request):
+        # El manager por defecto (objects) oculta los eliminados. El panel usa todos,
+        # así el filtro puede mostrarlos y se puede abrir uno eliminado.
+        queryset = self.model.todos.get_queryset()
+        ordering = self.get_ordering(request)
+        if ordering:
+            queryset = queryset.order_by(*ordering)
+        return queryset
+
+    def get_list_filter(self, request):
+        # Suma el filtro de eliminados a los filtros que ya tenga cada panel.
+        return [*super().get_list_filter(request), EliminadosFilter]
+
+    def delete_model(self, request, obj):
+        # Botón "Eliminar" dentro de un registro: borrado lógico.
+        obj.eliminar()
+
+    def delete_queryset(self, request, queryset):
+        # Acción "Eliminar seleccionados" del listado: borrado lógico de cada uno.
+        for obj in queryset:
+            obj.eliminar()
+
+    def get_deleted_objects(self, objs, request):
+        # La confirmación de Django lista lo que se borraría en cascada y bloquea si hay
+        # relaciones protegidas. Con borrado lógico no se borra nada más, así que
+        # se muestra solo lo elegido.
+        objetos = [str(obj) for obj in objs]
+        conteo = {self.model._meta.verbose_name_plural: len(objetos)}
+        return objetos, conteo, set(), []
+
+    @admin.action(description='Restaurar los seleccionados')
+    def restaurar_seleccionados(self, request, queryset):
+        """Quita la marca de eliminado. Si el slug ya lo usa otro registro, avisa y lo saltea."""
+        restaurados = 0
+        conflictos = []
+        for obj in queryset.eliminados():
+            try:
+                # atomic: si la base rechaza uno, no afecta a los demás.
+                with transaction.atomic():
+                    obj.restaurar()
+                restaurados += 1
+            except IntegrityError:
+                conflictos.append(str(obj))
+        if restaurados:
+            self.message_user(request, f'Restaurados: {restaurados}.', messages.SUCCESS)
+        if conflictos:
+            self.message_user(
+                request,
+                'No se pudo restaurar porque el slug ya lo usa otro registro: '
+                + ', '.join(conflictos)
+                + '. Cambiá el slug y volvé a intentar.',
+                messages.WARNING,
+            )
+
 
 # Registra Categoria en el panel con esta configuración.
 @admin.register(Categoria)
-class CategoriaAdmin(ModelAdmin):
+class CategoriaAdmin(BorradoLogicoAdmin):
     """Panel de categorías: listado con orden y estado editables, y slug automático."""
 
     # Columnas del listado.
@@ -124,7 +222,7 @@ class ImagenProductoInline(StackedInline):
 
 # Registra Producto en el panel con esta configuración.
 @admin.register(Producto)
-class ProductoAdmin(ModelAdmin):
+class ProductoAdmin(BorradoLogicoAdmin):
     """Panel de productos: listado con búsqueda y filtros, formulario por secciones y
     tablas de atributos, personalizaciones y fotos."""
 
