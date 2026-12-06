@@ -39,9 +39,23 @@ class ValorAtributoInline(TabularInline):
     model = ValorAtributo
     # Cantidad de filas vacías que se muestran para cargar valores nuevos.
     extra = 1
-    # Columnas de la tabla, en este orden.
-    fields = ['valor', 'color_hex', 'orden']
+    # Columnas de la tabla, en este orden. muestra es un método de esta clase.
+    fields = ['valor', 'color_hex', 'muestra', 'orden']
+    # Se muestra pero no se edita: se calcula a partir de color_hex.
+    readonly_fields = ['muestra']
 
+    # Convierte el método en una columna; description es el título que se ve.
+    @admin.display(description='Muestra')
+    def muestra(self, obj):
+        """Cuadradito con el color cargado, o una raya si el valor no tiene color."""
+        if obj.color_hex:
+            # format_html escapa el valor; además, el modelo ya valida el formato #RRGGBB.
+            return format_html(
+                '<span style="display:inline-block; width:24px; height:24px; '
+                'border-radius:4px; border:1px solid #ccc; background:{};"></span>',
+                obj.color_hex,
+            )
+        return '—'
 
 # Registra Atributo en el panel con esta configuración.
 @admin.register(Atributo)
