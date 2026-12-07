@@ -101,6 +101,12 @@ class Atributo(models.Model):
 
     nombre = models.CharField(max_length=40)
     orden = models.PositiveSmallIntegerField(default=0)
+    # Si es True, sus valores se eligen con un selector de color (ej. el atributo Color).
+    usa_color = models.BooleanField(
+        'es un color',
+        default=False,
+        help_text='Tildalo si los valores de este atributo son colores: así se eligen con una paleta.',
+    )
 
     class Meta:
         verbose_name = 'atributo'
@@ -155,6 +161,9 @@ class ValorAtributo(models.Model):
         super().clean()
         # El formato lo valida el RegexValidator del campo; acá solo se normaliza.
         self.color_hex = self.color_hex.upper()
+        # Si el atributo es un color, el valor tiene que tener su color.
+        if self.atributo_id and self.atributo.usa_color and not self.color_hex:
+            raise ValidationError({'color_hex': 'Elegí el color.'})
 
 
 class Personalizacion(models.Model):

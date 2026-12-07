@@ -2,9 +2,11 @@
 from django.contrib import admin, messages
 # Arma HTML escapando los valores, para que no se pueda inyectar HTML en el panel.
 from django.utils.html import format_html
+# IntegrityError: el error de la base cuando se viola una restricción (ej. slug repetido).
 from django.db import IntegrityError, transaction
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
 from unfold.admin import ModelAdmin, StackedInline, TabularInline
+from .forms import VarianteFormSet, crear_form_variante
 
 from .models import (
     Atributo,
@@ -15,7 +17,9 @@ from .models import (
     ProductoAtributo,
     ProductoPersonalizacion,
     ValorAtributo,
+    Variante,
 )
+from django import forms
 
 class EliminadosFilter(admin.SimpleListFilter):
     """Filtro de la barra lateral: muestra los no eliminados (por defecto) o los eliminados."""
@@ -131,29 +135,27 @@ class CategoriaAdmin(BorradoLogicoAdmin):
 
 
 class ValorAtributoInline(TabularInline):
-    """Valores de un atributo (Rosa, Negro, Chica…), cargados dentro de la pantalla del atributo."""
+    """Valores de un atributo (Rosa, Negro, Chica…). Si el atributo es un color, se eligen con una paleta."""
 
     # Modelo que se edita en esta tabla.
     model = ValorAtributo
-    # Cantidad de filas vacías que se muestran para cargar valores nuevos.
+    # Una fila vacía para cargar un valor nuevo.
     extra = 1
-    # Columnas de la tabla, en este orden. muestra es un método de esta clase.
-    fields = ['valor', 'color_hex', 'muestra', 'orden']
-    # Se muestra pero no se edita: se calcula a partir de color_hex.
-    readonly_fields = ['muestra']
 
-    # Convierte el método en una columna; description es el título que se ve.
-    @admin.display(description='Muestra')
-    def muestra(self, obj):
-        """Cuadradito con el color cargado, o una raya si el valor no tiene color."""
-        if obj.color_hex:
-            # format_html escapa el valor; además, el modelo ya valida el formato #RRGGBB.
-            return format_html(
-                '<span style="display:inline-block; width:24px; height:24px; '
-                'border-radius:4px; border:1px solid #ccc; background:{};"></span>',
-                obj.color_hex,
+    def get_fields(self, request, obj=None):
+        # obj es el atributo. La columna de color aparece solo si el atributo es un color.
+        if obj is not None and obj.usa_color:
+            return ['valor', 'color_hex', 'orden']
+        return ['valor', 'orden']
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'color_hex':
+            # Selector de color del navegador: se elige el color y el código se completa solo.
+            kwargs['widget'] = forms.TextInput(
+                attrs={'type': 'color', 'style': 'width: 56px; height: 36px; cursor: pointer;'}
             )
-        return '—'
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
 
 # Registra Atributo en el panel con esta configuración.
 @admin.register(Atributo)
@@ -161,10 +163,26 @@ class AtributoAdmin(ModelAdmin):
     """Panel de atributos (Color, Tamaño, Material) con sus valores en la misma pantalla."""
 
     # Columnas del listado.
-    list_display = ['nombre', 'orden']
+    list_display = ['nombre', 'usa_color', 'orden']
     # Tablas que se muestran debajo del formulario: acá, los valores del atributo.
     inlines = [ValorAtributoInline]
 
+    def get_inlines(self, request, obj):
+        # En el alta no se muestran los valores: la columna de color depende de
+        # «es un color», que todavía no está guardado.
+        if obj is None:
+            return []
+        return self.inlines
+
+    def add_view(self, request, form_url='', extra_context=None):
+        # Aviso en la pantalla de alta, para que la dueña sepa cómo seguir.
+        if request.method == 'GET':
+            messages.info(
+                request,
+                'Escribí el nombre del atributo, tildá «es un color» si corresponde y tocá '
+                '«Guardar y continuar editando». Después vas a poder cargar sus valores.',
+            )
+        return super().add_view(request, form_url, extra_context)
 
 # Registra Personalizacion en el panel con esta configuración.
 @admin.register(Personalizacion)
@@ -220,6 +238,32 @@ class ImagenProductoInline(StackedInline):
         return '—'
 
 
+class VarianteInline(TabularInline):
+    """Variantes del producto: un selector por cada atributo del producto, más precio, SKU y activa."""
+
+    # Modelo que se edita en esta tabla.
+    model = Variante
+    # Validación del conjunto: combinaciones repetidas.
+    formset = VarianteFormSet
+    # Una fila vacía para cargar una variante nueva.
+    extra = 1
+
+    def atributos_del_producto(self, producto):
+        """Atributos por los que varía el producto, en orden."""
+        if producto is None:
+            return []
+        return list(producto.atributos.order_by('orden', 'nombre'))
+
+    def get_fields(self, request, obj=None):
+        # obj es el producto, el registro "padre" de este inline.
+        selectores = [f'atributo_{atributo.pk}' for atributo in self.atributos_del_producto(obj)]
+        return [*selectores, 'precio', 'sku', 'activa']
+
+    def get_formset(self, request, obj=None, **kwargs):
+        # El formulario se arma para este producto, con un selector por atributo.
+        kwargs['form'] = crear_form_variante(self.atributos_del_producto(obj))
+        return super().get_formset(request, obj, **kwargs)
+
 # Registra Producto en el panel con esta configuración.
 @admin.register(Producto)
 class ProductoAdmin(BorradoLogicoAdmin):
@@ -246,4 +290,21 @@ class ProductoAdmin(BorradoLogicoAdmin):
         ('Opciones', {'fields': ['activo', 'destacado', 'hecho_a_pedido']}),
     ]
     # Tablas que se muestran debajo del formulario, en este orden.
-    inlines = [ProductoAtributoInline, ProductoPersonalizacionInline, ImagenProductoInline]
+    inlines = [ProductoAtributoInline, VarianteInline, ProductoPersonalizacionInline, ImagenProductoInline]
+    
+    def get_inlines(self, request, obj):
+        # En el alta no se muestran las variantes: sus selectores dependen de los
+        # atributos, que todavía no están guardados.
+        if obj is None:
+            return [inline for inline in self.inlines if inline is not VarianteInline]
+        return self.inlines
+
+    def add_view(self, request, form_url='', extra_context=None):
+        # Aviso en la pantalla de alta, para que la dueña sepa cómo seguir.
+        if request.method == 'GET':
+            messages.info(
+                request,
+                'Cargá los datos del producto y sus atributos, y tocá «Guardar y continuar '
+                'editando». Después vas a poder cargar las variantes.',
+            )
+        return super().add_view(request, form_url, extra_context)
