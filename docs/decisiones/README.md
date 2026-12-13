@@ -15,6 +15,7 @@ Cada ADR tiene un número correlativo y no se reescribe: si una decisión cambia
 | [0003](0003-hosting-vm-gcp.md) | Hosting en una VM de Google Cloud | Aceptada |
 | [0004](0004-imagenes-cloudflare-r2.md) | Imágenes en Cloudflare R2 | Aceptada |
 | [0005](0005-logica-en-python-triggers-auditoria.md) | Lógica de negocio en Python, triggers solo para auditoría | Aceptada |
+| [0006](0006-diseno-catalogo.md) | Diseño del catálogo | Aceptada |
 
 ## Plantilla
 
