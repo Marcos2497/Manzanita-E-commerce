@@ -37,10 +37,13 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 - Alerta de presupuesto de USD 1 en GCP para enterarnos si algo se sale del plan gratis.
 
 ## Modelo del negocio
-- Categorías → productos (modelos) → variantes. Todo producto tiene al menos una variante.
-- Atributos genéricos (Color, Tamaño, Material) con valores; los colores guardan un hex.
-- Personalizaciones opcionales por producto (ej. "Bordado con nombre o inicial": precio extra, requiere texto de hasta 10 letras).
-- Los ítems de un pedido guardan una copia del nombre, la variante y el precio del momento de la compra.
+- Diseño del catálogo: ADR 0006. Categoría → producto (en el panel, "Modelo"; en el código, `Producto`) → variantes. Todo producto tiene al menos una variante.
+- Cada variante tiene color, material y tamaño obligatorios (únicos entre no eliminadas), precio, stock y días de fabricación. El modelo no tiene precio: la tienda muestra "desde $X".
+- Colores (hex y segundo tono opcional) y materiales son catálogos que se desactivan si están en uso. Los tamaños son de cada modelo, con sus medidas; si tiene uno solo ("Único"), el panel se lo asigna a las variantes y la tienda oculta el selector.
+- Stock: saldo en la variante y `MovimientoStock` (ingreso, venta, cancelación, ajuste) en la misma transacción; cada cambio manual en el panel es un "ajuste". Con stock 0 se puede pedir igual: "Se hace a pedido" con los días hábiles de la variante.
+- Bordado por variante: `acepta_bordado`, `precio_bordado` y `max_letras_bordado`, los decide la dueña.
+- Fotos por modelo y color. Un modelo se publica solo con al menos una variante activa y 2 fotos de cada color de sus variantes activas ("Faltan fotos" en el panel).
+- Los ítems de un pedido guardan una copia del nombre, la variante y el precio del momento de la compra, el texto y el precio del bordado, y, si se vendió a pedido, los días de fabricación prometidos.
 - Formas de pago:
   - Transferencia (principal, sin comisión): el pedido queda "pendiente de pago", el cliente manda el comprobante por WhatsApp o lo sube, la dueña lo confirma en el panel. Los pedidos sin pagar vencen a las 48 h, sin tareas programadas: el pedido guarda `vence_el` y uno pendiente de pago con `vence_el` en el pasado se considera vencido al consultarlo (método del modelo o del manager). Sin cron.
   - Efectivo (al retirar o al recibir).
@@ -48,9 +51,9 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 - La tabla de pagos está separada de la de pedidos: monto, comprobante, quién lo confirmó y cuándo, y `mp_payment_id` único cuando corresponde.
 - Entrega: retiro en el taller (sin cargo) o envío a domicilio (costo a coordinar por WhatsApp).
 - Aviso del pedido: link de WhatsApp (wa.me) con el resumen armado + pedido visible en el panel.
-- Fase 2 (no implementar todavía, pero no bloquearla): disponibilidad por variante, materiales con unidad y stock, receta de consumo por variante y movimientos de stock.
-- Devoluciones: los productos personalizados o hechos a pedido no tienen derecho de arrepentimiento (avisarlo en el checkout). Los productos estándar sí: 10 días y botón de arrepentimiento visible en el inicio.
-- Plata en `DecimalField(max_digits=12, decimal_places=2)`, cantidades de material en `DecimalField(max_digits=10, decimal_places=3)`, estados con `TextChoices`, borrado lógico en el catálogo.
+- Fase 2 (no implementar todavía, pero no bloquearla): materias primas con unidad y stock, receta de consumo por variante y movimientos de materia prima.
+- Devoluciones: solo los ítems con bordado no tienen derecho de arrepentimiento (art. 1116, inc. a, CCyC; avisarlo en el checkout). Todo lo demás sí, aunque se haya fabricado después de la compra: 10 días y botón de arrepentimiento visible en el inicio.
+- Plata en `DecimalField(max_digits=12, decimal_places=2)`, cantidades de materia prima en `DecimalField(max_digits=10, decimal_places=3)`, estados con `TextChoices`, borrado lógico en el catálogo.
 
 ## Diseño
 - Prototipo aprobado por la clienta: `docs/prototipo.html` (abrirlo en el navegador). Es la referencia de pantallas, textos y comportamiento.
