@@ -7,7 +7,7 @@ Project manzanitas {
   Note: '''
   Tienda online de Manzanitas (marroquineria y costura creativa).
   - Los enums se implementan en Django con TextChoices (varchar), no como ENUM de PostgreSQL.
-  - Plata: decimal(12,2). Cantidades de material: decimal(10,3).
+  - Plata: decimal(12,2). Cantidades de materia prima: decimal(10,3).
   - Catalogo con borrado logico (eliminado_en). Los unique del catalogo son parciales: solo entre filas no eliminadas.
   - El carrito vive en la sesion de Django, no en tablas.
   - Tablas con encabezado gris: fase 2, no se implementan todavia.
@@ -49,6 +49,13 @@ Enum estados_arrepentimiento {
   resuelta
 }
 
+Enum motivos_movimiento_stock {
+  ingreso [note: 'Unidades terminadas que entran']
+  venta
+  cancelacion [note: 'Devuelve al stock lo de un pedido cancelado']
+  ajuste [note: 'Cambio manual desde el panel']
+}
+
 Enum tipos_movimiento {
   ingreso
   consumo
@@ -69,8 +76,6 @@ Table categorias {
   id bigint [pk, increment]
   nombre varchar(80) [not null]
   slug varchar(90) [not null, unique]
-  descripcion text
-  imagen varchar(255) [note: 'Ruta en R2']
   orden smallint [not null, default: 0]
   activa boolean [not null, default: true]
   eliminado_en timestamptz [note: 'Borrado logico']
@@ -83,104 +88,95 @@ Table productos {
   categoria_id bigint [not null, ref: > categorias.id]
   nombre varchar(120) [not null]
   slug varchar(140) [not null, unique]
-  descripcion text
-  precio decimal(12,2) [not null, note: 'CHECK >= 0. Vale para todas sus variantes, salvo que la variante tenga precio propio']
-  hecho_a_pedido boolean [not null, default: false, note: 'Sin derecho de arrepentimiento (art. 1116 CCyC). Se avisa en el checkout']
+  descripcion text [note: 'Incluye el forro y el cierre']
   destacado boolean [not null, default: false, note: 'Aparece en el inicio']
-  activo boolean [not null, default: true, note: 'false = no se muestra en la tienda']
+  activo boolean [not null, default: true, note: 'Publicado. Solo con al menos una variante activa y 2 fotos de cada color de sus variantes activas (validacion en el modelo)']
   eliminado_en timestamptz [note: 'Borrado logico']
   creado_en timestamptz [not null, default: `now()`]
   actualizado_en timestamptz [not null, default: `now()`]
+
+  Note: 'En el panel se llama "Modelo". Sin precio: la tienda muestra "desde $X" con la variante activa mas barata.'
 }
 
-Table atributos {
-  id bigint [pk, increment]
-  nombre varchar(40) [not null, unique, note: 'Color, Tamaño, Material']
-  orden smallint [not null, default: 0]
-}
-
-Table valores_atributo {
-  id bigint [pk, increment]
-  atributo_id bigint [not null, ref: > atributos.id]
-  valor varchar(40) [not null, note: 'Rosa, Grande, Cuero ecologico']
-  color_hex char(7) [note: 'Solo para Color, ej. #D6286A']
-  orden smallint [not null, default: 0]
-
-  indexes {
-    (atributo_id, valor) [unique]
-  }
-}
-
-Table producto_atributos {
+Table tamanos {
   id bigint [pk, increment]
   producto_id bigint [not null, ref: > productos.id]
-  atributo_id bigint [not null, ref: > atributos.id]
+  nombre varchar(40) [not null, note: 'Chica, Grande, o Unico si el modelo tiene uno solo']
+  ancho_cm decimal(6,1) [not null]
+  alto_cm decimal(6,1) [not null]
+  profundidad_cm decimal(6,1)
+  capacidad_litros decimal(5,1)
+  orden smallint [not null, default: 0]
 
   indexes {
-    (producto_id, atributo_id) [unique]
+    (producto_id, nombre) [unique]
   }
 
-  Note: 'Por que atributos varia cada producto (ej. la bandolera varia por Color y Tamaño). Arma los selectores de la tienda.'
+  Note: 'Los tamaños son de cada modelo. No se borra si esta en uso (on delete PROTECT). Si el modelo tiene uno solo, el panel se lo asigna a sus variantes y la tienda oculta el selector.'
+}
+
+Table colores {
+  id bigint [pk, increment]
+  nombre varchar(40) [not null, unique]
+  hex char(7) [not null, note: 'Ej. #D6286A']
+  hex_secundario char(7) [note: 'Opcional, para los colores de dos tonos']
+  activo boolean [not null, default: true]
+
+  Note: 'La paleta. No se borra si esta en uso: se desactiva.'
+}
+
+Table materiales {
+  id bigint [pk, increment]
+  nombre varchar(80) [unique, not null, note: 'Las combinaciones son una entrada propia, ej. Tela y eco cuero']
+  activo boolean [not null, default: true]
+
+  Note: 'Material del catalogo (lo que ve el cliente). No se borra si esta en uso: se desactiva.'
 }
 
 Table variantes {
   id bigint [pk, increment]
   producto_id bigint [not null, ref: > productos.id]
-  sku varchar(40) [unique, note: 'Opcional: codigo interno de la dueña']
-  clave_combinacion varchar(100) [not null, note: 'Ids de los valores ordenados, ej. "3-7". La arma la app']
-  precio decimal(12,2) [note: 'null = usa el precio del producto. CHECK >= 0']
+  color_id bigint [not null, ref: > colores.id]
+  material_id bigint [not null, ref: > materiales.id]
+  tamano_id bigint [not null, ref: > tamanos.id, note: 'Tiene que ser del mismo producto (validacion en el modelo)']
+  precio decimal(12,2) [not null, note: 'CHECK >= 0']
+  stock integer [not null, default: 0, note: 'Unidades listas para entregar. CHECK >= 0']
+  dias_fabricacion smallint [not null, note: 'Dias habiles de demora cuando el stock es 0. CHECK > 0']
+  acepta_bordado boolean [not null, default: false]
+  precio_bordado decimal(12,2) [note: 'CHECK: si acepta_bordado, >= 0; si no, null']
+  max_letras_bordado smallint [note: 'CHECK: si acepta_bordado, >= 1; si no, null']
+  sku varchar(40) [note: 'Opcional: codigo interno de la dueña']
   activa boolean [not null, default: true]
   eliminado_en timestamptz [note: 'Borrado logico']
   creado_en timestamptz [not null, default: `now()`]
 
   indexes {
-    (producto_id, clave_combinacion) [unique, note: 'No se repite la misma combinacion de valores en un producto']
+    (producto_id, color_id, material_id, tamano_id) [unique, note: 'Parcial: solo entre no eliminadas']
   }
 
-  Note: 'Todo producto tiene al menos una variante. Fase 2: se suman disponibilidad (en_stock / a_pedido) y stock_disponible.'
+  Note: 'Todo producto tiene al menos una variante. Con stock > 0 la tienda muestra "Listo para entregar"; con 0 se puede pedir igual y muestra "Se hace a pedido" con dias_fabricacion.'
 }
 
-Table variante_valores {
+Table movimientos_stock {
   id bigint [pk, increment]
   variante_id bigint [not null, ref: > variantes.id]
-  valor_id bigint [not null, ref: > valores_atributo.id]
-  atributo_id bigint [not null, ref: > atributos.id, note: 'Copia del atributo del valor; habilita el unique de abajo']
+  motivo motivos_movimiento_stock [not null]
+  cantidad integer [not null, note: 'Positiva entra, negativa sale. CHECK <> 0']
+  pedido_id bigint [ref: > pedidos.id, note: 'Opcional: venta o cancelacion de un pedido']
+  nota varchar(200)
+  creado_por integer [ref: > auth_user.id, note: 'Vacio en las ventas de la tienda']
+  creado_en timestamptz [not null, default: `now()`]
 
-  indexes {
-    (variante_id, atributo_id) [unique, note: 'Un solo valor por atributo: una variante no puede ser Rosa y Negra a la vez']
-  }
-
-  Note: 'atributo_id tiene que coincidir con el atributo de valor_id (FK compuesta o validacion en el modelo).'
+  Note: 'Saldo y movimientos: variantes.stock y su movimiento se guardan en la misma transaccion. Cada cambio manual de stock en el panel genera un "ajuste". Las ventas y cancelaciones llegan en M2.'
 }
 
-Table imagenes_producto {
+Table imagenes {
   id bigint [pk, increment]
   producto_id bigint [not null, ref: > productos.id]
-  variante_id bigint [ref: > variantes.id, note: 'Opcional: foto de un color en particular']
+  color_id bigint [ref: > colores.id, note: 'Opcional: foto de un color en particular']
   archivo varchar(255) [not null, note: 'Ruta en R2 (bucket publico). Version optimizada WebP, max. 1600 px']
   texto_alternativo varchar(150)
   orden smallint [not null, default: 0]
-}
-
-Table personalizaciones {
-  id bigint [pk, increment]
-  nombre varchar(80) [not null, note: 'Bordado con nombre o inicial']
-  precio_extra decimal(12,2) [not null, default: 0, note: 'CHECK >= 0']
-  requiere_texto boolean [not null, default: false]
-  max_caracteres smallint [note: 'Ej. 10. Obligatorio si requiere_texto']
-  activa boolean [not null, default: true]
-
-  Note: 'Reutilizables: el mismo bordado se ofrece en varios productos.'
-}
-
-Table producto_personalizaciones {
-  id bigint [pk, increment]
-  producto_id bigint [not null, ref: > productos.id]
-  personalizacion_id bigint [not null, ref: > personalizaciones.id]
-
-  indexes {
-    (producto_id, personalizacion_id) [unique]
-  }
 }
 
 // ---------- Pedidos y pagos ----------
@@ -215,20 +211,15 @@ Table pedido_items {
   pedido_id bigint [not null, ref: > pedidos.id]
   variante_id bigint [not null, ref: > variantes.id, note: 'on delete PROTECT: el catalogo usa borrado logico']
   producto_nombre varchar(120) [not null, note: 'Copia al momento de la compra']
-  variante_descripcion varchar(150) [not null, note: 'Copia, ej. Rosa / Grande']
+  variante_descripcion varchar(150) [not null, note: 'Copia, ej. Rosa / Eco cuero / Grande']
   precio_unitario decimal(12,2) [not null, note: 'Copia del precio de la variante']
   cantidad smallint [not null, note: 'CHECK > 0']
-  subtotal decimal(12,2) [not null, note: '(precio_unitario + personalizaciones) x cantidad']
-  admite_arrepentimiento boolean [not null, note: 'false si el producto es hecho a pedido o el item tiene personalizacion']
-}
-
-Table item_personalizaciones {
-  id bigint [pk, increment]
-  item_id bigint [not null, ref: > pedido_items.id]
-  personalizacion_id bigint [ref: > personalizaciones.id]
-  nombre varchar(80) [not null, note: 'Copia']
-  precio_extra decimal(12,2) [not null, note: 'Copia']
-  texto varchar(50) [note: 'Lo que hay que bordar']
+  texto_bordado varchar(50) [note: 'Opcional: el nombre a bordar']
+  precio_bordado decimal(12,2) [note: 'Copia del precio del bordado de la variante. Obligatorio si hay texto_bordado']
+  vendido_a_pedido boolean [not null, default: false, note: 'true si la variante no tenia stock al comprar']
+  dias_fabricacion smallint [note: 'Copia de los dias prometidos. Solo si vendido_a_pedido']
+  subtotal decimal(12,2) [not null, note: '(precio_unitario + precio_bordado) x cantidad']
+  admite_arrepentimiento boolean [not null, note: 'false solo si el item tiene bordado (art. 1116, inc. a, CCyC)']
 }
 
 Table pagos {
@@ -286,7 +277,7 @@ Table configuracion_tienda {
 
 // ---------- Fase 2: inventario (no implementar todavia) ----------
 
-Table materiales [headercolor: #9E9E9E] {
+Table materias_primas [headercolor: #9E9E9E] {
   id bigint [pk, increment]
   nombre varchar(80) [not null, unique, note: 'Cuero ecologico rosa, hilo, cierre 20 cm']
   unidad varchar(10) [not null, note: 'm, cm, m2, unidad (TextChoices)']
@@ -297,17 +288,17 @@ Table materiales [headercolor: #9E9E9E] {
 Table recetas [headercolor: #9E9E9E] {
   id bigint [pk, increment]
   variante_id bigint [not null, ref: > variantes.id]
-  material_id bigint [not null, ref: > materiales.id]
-  cantidad decimal(10,3) [not null, note: 'Material que consume UNA unidad de la variante. CHECK > 0']
+  materia_prima_id bigint [not null, ref: > materias_primas.id]
+  cantidad decimal(10,3) [not null, note: 'Materia prima que consume UNA unidad de la variante. CHECK > 0']
 
   indexes {
-    (variante_id, material_id) [unique]
+    (variante_id, materia_prima_id) [unique]
   }
 }
 
-Table movimientos_stock [headercolor: #9E9E9E] {
+Table movimientos_materia_prima [headercolor: #9E9E9E] {
   id bigint [pk, increment]
-  material_id bigint [not null, ref: > materiales.id]
+  materia_prima_id bigint [not null, ref: > materias_primas.id]
   tipo tipos_movimiento [not null]
   cantidad decimal(10,3) [not null, note: 'Positiva entra, negativa sale. CHECK <> 0']
   pedido_id bigint [ref: > pedidos.id, note: 'Si es el consumo de un pedido']
@@ -315,7 +306,7 @@ Table movimientos_stock [headercolor: #9E9E9E] {
   creado_por integer [ref: > auth_user.id]
   creado_en timestamptz [not null, default: `now()`]
 
-  Note: 'El stock actual NO se guarda: sale de una vista SQL (SUM(cantidad) por material).'
+  Note: 'El stock actual NO se guarda: sale de una vista SQL (SUM(cantidad) por materia prima).'
 }
 
 // ---------- Grupos ----------
@@ -323,20 +314,17 @@ Table movimientos_stock [headercolor: #9E9E9E] {
 TableGroup catalogo {
   categorias
   productos
-  atributos
-  valores_atributo
-  producto_atributos
+  tamanos
+  colores
+  materiales
   variantes
-  variante_valores
-  imagenes_producto
-  personalizaciones
-  producto_personalizaciones
+  movimientos_stock
+  imagenes
 }
 
 TableGroup pedidos_y_pagos {
   pedidos
   pedido_items
-  item_personalizaciones
   pagos
   pedido_historial_estados
   solicitudes_arrepentimiento
@@ -348,7 +336,7 @@ TableGroup tienda {
 }
 
 TableGroup fase_2_inventario {
-  materiales
+  materias_primas
   recetas
-  movimientos_stock
+  movimientos_materia_prima
 }
