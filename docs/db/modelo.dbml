@@ -90,7 +90,7 @@ Table productos {
   slug varchar(140) [not null, unique]
   descripcion text [note: 'Incluye el forro y el cierre']
   destacado boolean [not null, default: false, note: 'Aparece en el inicio']
-  activo boolean [not null, default: true, note: 'Publicado. Solo con al menos una variante activa y 2 fotos de cada color de sus variantes activas (validacion en el modelo)']
+  activo boolean [not null, default: false, note: 'Publicado. Arranca como borrador. Solo con al menos una variante activa y 2 fotos de cada color de sus variantes activas (validacion en el modelo)']
   eliminado_en timestamptz [note: 'Borrado logico']
   creado_en timestamptz [not null, default: `now()`]
   actualizado_en timestamptz [not null, default: `now()`]
@@ -154,7 +154,7 @@ Table variantes {
     (producto_id, color_id, material_id, tamano_id) [unique, note: 'Parcial: solo entre no eliminadas']
   }
 
-  Note: 'Todo producto tiene al menos una variante. Con stock > 0 la tienda muestra "Listo para entregar"; con 0 se puede pedir igual y muestra "Se hace a pedido" con dias_fabricacion.'
+  Note: 'Un modelo necesita al menos una variante activa para publicarse. Con stock > 0 la tienda muestra "Listo para entregar"; con 0 se puede pedir igual y muestra "Se hace a pedido" con dias_fabricacion.'
 }
 
 Table movimientos_stock {

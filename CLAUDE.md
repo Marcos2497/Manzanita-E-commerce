@@ -37,7 +37,7 @@ Tienda online para un emprendimiento de marroquinería y costura creativa. La du
 - Alerta de presupuesto de USD 1 en GCP para enterarnos si algo se sale del plan gratis.
 
 ## Modelo del negocio
-- Diseño del catálogo: ADR 0006. Categoría → producto (en el panel, "Modelo"; en el código, `Producto`) → variantes. Todo producto tiene al menos una variante.
+- Diseño del catálogo: ADR 0006. Categoría → producto (en el panel, "Modelo"; en el código, `Producto`) → variantes. Un modelo necesita al menos una variante activa para publicarse.
 - Cada variante tiene color, material y tamaño obligatorios (únicos entre no eliminadas), precio, stock y días de fabricación. El modelo no tiene precio: la tienda muestra "desde $X".
 - Colores (hex y segundo tono opcional) y materiales son catálogos que se desactivan si están en uso. Los tamaños son de cada modelo, con sus medidas; si tiene uno solo ("Único"), el panel se lo asigna a las variantes y la tienda oculta el selector.
 - Stock: saldo en la variante y `MovimientoStock` (ingreso, venta, cancelación, ajuste) en la misma transacción; cada cambio manual en el panel es un "ajuste". Con stock 0 se puede pedir igual: "Se hace a pedido" con los días hábiles de la variante.
