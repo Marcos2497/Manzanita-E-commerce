@@ -1,19 +1,35 @@
-"""Modelos del catálogo. Diseño en docs/db/modelo.dbml (grupo catalogo)."""
+"""Modelos del catálogo. Diseño en docs/decisiones/0006-diseno-catalogo.md y docs/db/modelo.dbml."""
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
+from django.db.models import Count
 from django.utils import timezone
 
 
 # Los unique del catálogo son parciales: solo entre filas no eliminadas, así un slug
-# o un sku de algo eliminado se puede volver a usar.
+# o una variante eliminada se puede volver a usar.
 NO_ELIMINADO = models.Q(eliminado_en__isnull=True)
+
+# Fotos mínimas de cada color de las variantes activas para publicar un modelo.
+FOTOS_POR_COLOR = 2
 
 
 def campo_plata(**kwargs):
     """Plata: DecimalField(12, 2), según el CLAUDE.md."""
     return models.DecimalField(max_digits=12, decimal_places=2, **kwargs)
+
+
+def campo_medida(verbose_name, **kwargs):
+    """Medidas en cm: decimal(6,1)."""
+    return models.DecimalField(verbose_name, max_digits=6, decimal_places=1, **kwargs)
+
+
+validar_hex = RegexValidator(
+    r'^#[0-9A-Fa-f]{6}$',
+    'Escribí el color con el formato #RRGGBB, por ejemplo #D6286A.',
+)
 
 
 class BorradoLogicoQuerySet(models.QuerySet):
@@ -72,8 +88,6 @@ class BorradoLogico(models.Model):
 class Categoria(BorradoLogico):
     nombre = models.CharField(max_length=80)
     slug = models.SlugField(max_length=90)
-    descripcion = models.TextField('descripción', blank=True)
-    imagen = models.ImageField(upload_to='categorias/', blank=True)
     orden = models.PositiveSmallIntegerField(default=0)
     activa = models.BooleanField(default=True)
     creado_en = models.DateTimeField(auto_now_add=True)
@@ -96,145 +110,102 @@ class Categoria(BorradoLogico):
         return self.nombre
 
 
-class Atributo(models.Model):
-    """Color, Tamaño, Material."""
-
-    nombre = models.CharField(max_length=40)
-    orden = models.PositiveSmallIntegerField(default=0)
-    # Si es True, sus valores se eligen con un selector de color (ej. el atributo Color).
-    usa_color = models.BooleanField(
-        'es un color',
-        default=False,
-        help_text='Tildalo si los valores de este atributo son colores: así se eligen con una paleta.',
-    )
-
-    class Meta:
-        verbose_name = 'atributo'
-        verbose_name_plural = 'atributos'
-        ordering = ['orden', 'nombre']
-        constraints = [
-            models.UniqueConstraint(
-                fields=['nombre'],
-                name='atributo_nombre_unico',
-                violation_error_message='Ya existe un atributo con ese nombre.',
-            ),
-        ]
-
-    def __str__(self):
-        return self.nombre
-
-
-class ValorAtributo(models.Model):
-    """Rosa, Grande, Cuero ecológico."""
-
-    atributo = models.ForeignKey(Atributo, on_delete=models.CASCADE, related_name='valores')
-    valor = models.CharField(max_length=40)
-    color_hex = models.CharField(  # Solo para Color, ej. #D6286A
-        'color',
-        max_length=7,
-        blank=True,
-        validators=[
-            RegexValidator(
-                r'^#[0-9A-Fa-f]{6}$',
-                'Escribí el color con el formato #RRGGBB, por ejemplo #D6286A.',
-            )
-        ],
-    )
-    orden = models.PositiveSmallIntegerField(default=0)
-
-    class Meta:
-        verbose_name = 'valor de atributo'
-        verbose_name_plural = 'valores de atributo'
-        ordering = ['orden', 'valor']
-        constraints = [
-            models.UniqueConstraint(
-                fields=['atributo', 'valor'],
-                name='valor_atributo_unico',
-                violation_error_message='Ese valor ya existe para este atributo.',
-            ),
-        ]
-
-    def __str__(self):
-        return self.valor
-
-    def clean(self):
-        super().clean()
-        # El formato lo valida el RegexValidator del campo; acá solo se normaliza.
-        self.color_hex = self.color_hex.upper()
-        # Si el atributo es un color, el valor tiene que tener su color.
-        if self.atributo_id and self.atributo.usa_color and not self.color_hex:
-            raise ValidationError({'color_hex': 'Elegí el color.'})
-
-
-class Personalizacion(models.Model):
-    """Reutilizable: el mismo bordado se ofrece en varios productos."""
-
-    nombre = models.CharField(max_length=80)
-    precio_extra = campo_plata(default=0)
-    requiere_texto = models.BooleanField(default=False)
-    max_caracteres = models.PositiveSmallIntegerField('máximo de caracteres', null=True, blank=True)
-    activa = models.BooleanField(default=True)
-
-    class Meta:
-        verbose_name = 'personalización'
-        verbose_name_plural = 'personalizaciones'
-        ordering = ['nombre']
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(precio_extra__gte=0),
-                name='personalizacion_precio_extra_no_negativo',
-                violation_error_message='El precio extra no puede ser negativo.',
-            ),
-            # Ojo: en SQL un CHECK con NULL pasa, por eso se pide isnull=False explícito.
-            models.CheckConstraint(
-                condition=models.Q(requiere_texto=False)
-                | models.Q(max_caracteres__isnull=False, max_caracteres__gte=1),
-                name='personalizacion_max_caracteres_si_requiere_texto',
-                violation_error_message=(
-                    'Si la personalización requiere texto, indicá la cantidad máxima de caracteres.'
-                ),
-            ),
-        ]
-
-    def __str__(self):
-        return self.nombre
-
-
 class Producto(BorradoLogico):
+    """En el panel se llama "Modelo". Sin precio: la tienda muestra "desde $X"."""
+
     categoria = models.ForeignKey(
         Categoria, on_delete=models.PROTECT, related_name='productos', verbose_name='categoría'
     )
     nombre = models.CharField(max_length=120)
     slug = models.SlugField(max_length=140)
-    descripcion = models.TextField('descripción', blank=True)
-    # Vale para todas las variantes, salvo que la variante tenga precio propio.
-    precio = campo_plata()
-    # Sin derecho de arrepentimiento (art. 1116 CCyC); se avisa en el checkout.
-    hecho_a_pedido = models.BooleanField(default=False)
-    destacado = models.BooleanField(default=False)  # Aparece en el inicio
-    activo = models.BooleanField(default=True)  # False = no se muestra en la tienda
-    atributos = models.ManyToManyField(Atributo, through='ProductoAtributo', blank=True)
-    personalizaciones = models.ManyToManyField(
-        Personalizacion, through='ProductoPersonalizacion', blank=True
+    descripcion = models.TextField(
+        'descripción', blank=True, help_text='Incluí el forro y el cierre.'
+    )
+    destacado = models.BooleanField(default=False, help_text='Aparece en el inicio.')
+    # Un modelo nuevo arranca como borrador.
+    activo = models.BooleanField(
+        'publicado',
+        default=False,
+        help_text='Se publica solo con variantes activas y sus fotos.',
     )
     creado_en = models.DateTimeField(auto_now_add=True)
     actualizado_en = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = 'producto'
-        verbose_name_plural = 'productos'
+        verbose_name = 'modelo'
+        verbose_name_plural = 'modelos'
         ordering = ['nombre']
         constraints = [
-            models.CheckConstraint(
-                condition=models.Q(precio__gte=0),
-                name='producto_precio_no_negativo',
-                violation_error_message='El precio no puede ser negativo.',
-            ),
             models.UniqueConstraint(
                 fields=['slug'],
                 condition=NO_ELIMINADO,
                 name='producto_slug_unico',
-                violation_error_message='Ya existe un producto con ese slug.',
+                violation_error_message='Ya existe un modelo con ese slug.',
+            ),
+        ]
+
+    def __str__(self):
+        return self.nombre
+
+    def faltantes_para_publicar(self):
+        """Lo que falta para publicar el modelo, como lista de textos. Vacía = se puede publicar.
+
+        Hace falta al menos una variante activa (no eliminada) y FOTOS_POR_COLOR fotos de
+        cada color de esas variantes.
+        """
+        colores = list(
+            Color.objects.filter(
+                variantes__producto=self,
+                variantes__activa=True,
+                variantes__eliminado_en__isnull=True,
+            )
+            .distinct()
+            .order_by('nombre')
+        )
+        if not colores:
+            return ['No tiene variantes activas.']
+
+        fotos_por_color = dict(
+            self.imagenes.filter(color__in=colores)
+            .order_by()
+            .values_list('color')
+            .annotate(cantidad=Count('pk'))
+        )
+        faltantes = []
+        for color in colores:
+            cantidad = fotos_por_color.get(color.pk, 0)
+            if cantidad < FOTOS_POR_COLOR:
+                faltantes.append(
+                    f'Faltan fotos del color {color.nombre}: tiene {cantidad} '
+                    f'de {FOTOS_POR_COLOR}.'
+                )
+        return faltantes
+
+
+class Tamano(models.Model):
+    """Tamaño de un modelo, con sus medidas. "Único" si el modelo tiene uno solo."""
+
+    producto = models.ForeignKey(
+        Producto, on_delete=models.CASCADE, related_name='tamanos', verbose_name='modelo'
+    )
+    nombre = models.CharField(max_length=40, help_text='Ej. Chica, Grande o Único.')
+    ancho_cm = campo_medida('ancho (cm)')
+    alto_cm = campo_medida('alto (cm)')
+    profundidad_cm = campo_medida('profundidad (cm)', null=True, blank=True)
+    capacidad_litros = models.DecimalField(
+        'capacidad (litros)', max_digits=5, decimal_places=1, null=True, blank=True
+    )
+    orden = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        verbose_name = 'tamaño'
+        verbose_name_plural = 'tamaños'
+        ordering = ['orden', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['producto', 'nombre'],
+                name='tamano_nombre_unico_por_producto',
+                violation_error_message='Este modelo ya tiene un tamaño con ese nombre.',
             ),
         ]
 
@@ -242,61 +213,89 @@ class Producto(BorradoLogico):
         return self.nombre
 
 
-class ProductoAtributo(models.Model):
-    """Por qué atributos varía cada producto. Arma los selectores de la tienda."""
+class Color(models.Model):
+    """La paleta. No se borra si está en uso: se desactiva."""
 
-    producto = models.ForeignKey(Producto, on_delete=models.CASCADE)
-    atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT)
-
-    class Meta:
-        verbose_name = 'atributo del producto'
-        verbose_name_plural = 'atributos del producto'
-        constraints = [
-            models.UniqueConstraint(
-                fields=['producto', 'atributo'],
-                name='producto_atributo_unico',
-                violation_error_message='El producto ya tiene ese atributo.',
-            ),
-        ]
-
-    def __str__(self):
-        return str(self.atributo)
-
-
-class ProductoPersonalizacion(models.Model):
-    producto = models.ForeignKey(Producto, on_delete=models.CASCADE)
-    personalizacion = models.ForeignKey(
-        Personalizacion, on_delete=models.PROTECT, verbose_name='personalización'
+    nombre = models.CharField(max_length=40)
+    hex = models.CharField('color', max_length=7, validators=[validar_hex])
+    hex_secundario = models.CharField(
+        'segundo tono',
+        max_length=7,
+        blank=True,
+        validators=[validar_hex],
+        help_text='Opcional, para los colores de dos tonos.',
     )
+    activo = models.BooleanField(default=True)
 
     class Meta:
-        verbose_name = 'personalización del producto'
-        verbose_name_plural = 'personalizaciones del producto'
+        verbose_name = 'color'
+        verbose_name_plural = 'colores'
+        ordering = ['nombre']
         constraints = [
             models.UniqueConstraint(
-                fields=['producto', 'personalizacion'],
-                name='producto_personalizacion_unica',
-                violation_error_message='El producto ya tiene esa personalización.',
+                fields=['nombre'],
+                name='color_nombre_unico',
+                violation_error_message='Ya existe un color con ese nombre.',
             ),
         ]
 
     def __str__(self):
-        return str(self.personalizacion)
+        return self.nombre
+
+    def clean(self):
+        super().clean()
+        # El formato lo validan los RegexValidator de los campos; acá solo se normaliza.
+        self.hex = self.hex.upper()
+        self.hex_secundario = self.hex_secundario.upper()
+
+
+class Material(models.Model):
+    """Material que ve el cliente. Una combinación (ej. Tela y eco cuero) es una entrada propia."""
+
+    nombre = models.CharField(max_length=80)
+    activo = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = 'material'
+        verbose_name_plural = 'materiales'
+        ordering = ['nombre']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['nombre'],
+                name='material_nombre_unico',
+                violation_error_message='Ya existe un material con ese nombre.',
+            ),
+        ]
+
+    def __str__(self):
+        return self.nombre
 
 
 class Variante(BorradoLogico):
-    """Todo producto tiene al menos una variante."""
+    """Combinación de color, material y tamaño de un modelo.
 
-    producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name='variantes')
-    # Opcional. null (no '') cuando no se carga, para que no choque con el unique.
-    sku = models.CharField('SKU', max_length=40, null=True, blank=True)
-    # Ids de los valores ordenados, ej. "3-7". La arma la app; vacía si el producto no tiene atributos.
-    clave_combinacion = models.CharField(
-        'combinación', max_length=100, blank=True, editable=False
+    Un modelo necesita al menos una variante activa para publicarse.
+    """
+
+    producto = models.ForeignKey(
+        Producto, on_delete=models.CASCADE, related_name='variantes', verbose_name='modelo'
     )
-    precio = campo_plata(null=True, blank=True)  # null = usa el precio del producto
+    # PROTECT: los colores y materiales en uso se desactivan; los tamaños en uso no se borran.
+    color = models.ForeignKey(Color, on_delete=models.PROTECT, related_name='variantes')
+    material = models.ForeignKey(Material, on_delete=models.PROTECT, related_name='variantes')
+    tamano = models.ForeignKey(
+        Tamano, on_delete=models.PROTECT, related_name='variantes', verbose_name='tamaño'
+    )
+    precio = campo_plata()
+    stock = models.IntegerField(default=0, help_text='Unidades listas para entregar.')
+    dias_fabricacion = models.SmallIntegerField(
+        'días de fabricación', help_text='Días hábiles de demora cuando no hay stock.'
+    )
+    acepta_bordado = models.BooleanField(default=False)
+    precio_bordado = campo_plata(null=True, blank=True)
+    max_letras_bordado = models.SmallIntegerField('máximo de letras', null=True, blank=True)
+    sku = models.CharField('SKU', max_length=40, blank=True, help_text='Código interno, opcional.')
     activa = models.BooleanField(default=True)
-    valores = models.ManyToManyField(ValorAtributo, through='VarianteValor', blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -305,109 +304,145 @@ class Variante(BorradoLogico):
         ordering = ['id']
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(precio__isnull=True) | models.Q(precio__gte=0),
+                condition=models.Q(precio__gte=0),
                 name='variante_precio_no_negativo',
-                violation_error_message='El precio de la variante no puede ser negativo.',
+                violation_error_message='El precio no puede ser negativo.',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(stock__gte=0),
+                name='variante_stock_no_negativo',
+                violation_error_message='El stock no puede ser negativo.',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(dias_fabricacion__gt=0),
+                name='variante_dias_fabricacion_positivos',
+                violation_error_message='Los días de fabricación tienen que ser al menos 1.',
+            ),
+            # Ojo: en SQL un CHECK que da NULL pasa, por eso se pide isnull=False explícito.
+            models.CheckConstraint(
+                condition=models.Q(
+                    acepta_bordado=True,
+                    precio_bordado__isnull=False,
+                    precio_bordado__gte=0,
+                    max_letras_bordado__isnull=False,
+                    max_letras_bordado__gte=1,
+                )
+                | models.Q(
+                    acepta_bordado=False,
+                    precio_bordado__isnull=True,
+                    max_letras_bordado__isnull=True,
+                ),
+                name='variante_bordado_coherente',
+                violation_error_message=(
+                    'Si la variante acepta bordado, indicá el precio del bordado (0 o más) y '
+                    'el máximo de letras (1 o más). Si no acepta, dejá los dos vacíos.'
+                ),
             ),
             models.UniqueConstraint(
-                fields=['producto', 'clave_combinacion'],
+                fields=['producto', 'color', 'material', 'tamano'],
                 condition=NO_ELIMINADO,
                 name='variante_combinacion_unica',
-                violation_error_message='Este producto ya tiene una variante con esa combinación.',
-            ),
-            # Los sku NULL no chocan entre sí (en PostgreSQL NULL no es igual a NULL).
-            models.UniqueConstraint(
-                fields=['sku'],
-                condition=NO_ELIMINADO,
-                name='variante_sku_unico',
-                violation_error_message='Ya existe una variante con ese SKU.',
+                violation_error_message=(
+                    'Este modelo ya tiene una variante con ese color, material y tamaño.'
+                ),
             ),
         ]
 
     def __str__(self):
-        if self.pk is None:
+        """Ej. "Kiri — Rosa / Eco cuero / Grande".
+
+        En listados, traer las variantes con select_related('producto', 'color',
+        'material', 'tamano') para no hacer consultas por variante.
+        """
+        if not (self.producto_id and self.color_id and self.material_id and self.tamano_id):
             return 'Variante nueva'
-        valores = self.descripcion_valores()
-        return f'{self.producto} ({valores})' if valores else str(self.producto)
+        return f'{self.producto.nombre} — {self.descripcion()}'
 
-    def descripcion_valores(self):
-        """Los valores en el orden de los atributos, ej. "Rosa / Grande".
+    def descripcion(self):
+        """Ej. "Rosa / Eco cuero / Grande". Es lo que copia el ítem del pedido."""
+        return f'{self.color.nombre} / {self.material.nombre} / {self.tamano.nombre}'
 
-        Para no hacer consultas por variante: prefetch_related('valores__atributo').
-        """
-        valores = sorted(self.valores.all(), key=lambda v: (v.atributo.orden, v.atributo.nombre))
-        return ' / '.join(v.valor for v in valores)
-
-    def precio_final(self):
-        """El precio propio de la variante o, si no tiene, el del producto.
-
-        Lee self.producto: en listados, traer las variantes con select_related('producto')
-        para no hacer una consulta por variante.
-        """
-        return self.precio if self.precio is not None else self.producto.precio
-
-
-class VarianteValor(models.Model):
-    variante = models.ForeignKey(Variante, on_delete=models.CASCADE)
-    valor = models.ForeignKey(ValorAtributo, on_delete=models.PROTECT)
-    # Copia del atributo del valor: habilita el unique (variante, atributo).
-    # blank=True: lo completa clean() desde el valor (full_clean valida los campos antes de
-    # llamar a clean()). En la base sigue siendo NOT NULL.
-    atributo = models.ForeignKey(Atributo, on_delete=models.PROTECT, blank=True)
-
-    class Meta:
-        verbose_name = 'valor de la variante'
-        verbose_name_plural = 'valores de la variante'
-        constraints = [
-            models.UniqueConstraint(
-                fields=['variante', 'atributo'],
-                name='variante_un_valor_por_atributo',
-                violation_error_message='La variante ya tiene un valor para ese atributo.',
-            ),
-        ]
-
-    def __str__(self):
-        return str(self.valor)
+    def _error_tamano(self):
+        """Mensaje de error si el tamaño es de otro modelo; None si está bien."""
+        if self.tamano_id is None or self.producto_id is None:
+            return None
+        if self.tamano.producto_id != self.producto_id:
+            return f'El tamaño «{self.tamano.nombre}» es de otro modelo.'
+        return None
 
     def clean(self):
-        # Completar el atributo antes de que full_clean() valide el unique (variante, atributo).
         super().clean()
-        if self.valor_id is None:
-            return
-        if self.atributo_id is None:
-            self.atributo_id = self.valor.atributo_id
-        elif self.atributo_id != self.valor.atributo_id:
-            raise ValidationError(
-                {
-                    'valor': f'El valor «{self.valor.valor}» no es del atributo '
-                    f'«{self.atributo.nombre}».'
-                }
-            )
+        error = self._error_tamano()
+        if error:
+            raise ValidationError({'tamano': error})
 
     def save(self, *args, **kwargs):
         # save() no llama a clean(): también se controla acá para lo que se cargue por código
         # (comandos, tests). bulk_create y update() no pasan por save().
-        if self.valor_id is not None:
-            if self.atributo_id is None:
-                self.atributo_id = self.valor.atributo_id
-            elif self.atributo_id != self.valor.atributo_id:
-                raise ValueError('El atributo de VarianteValor no coincide con el de su valor.')
+        error = self._error_tamano()
+        if error:
+            raise ValidationError({'tamano': error})
         super().save(*args, **kwargs)
 
 
-class ImagenProducto(models.Model):
-    producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name='imagenes')
-    # Opcional: foto de un color en particular.
+class MovimientoStock(models.Model):
+    """Historial del stock. El saldo está en Variante.stock; se cambian juntos con
+    catalogo.servicios.ajustar_stock, en la misma transacción."""
+
+    class Motivo(models.TextChoices):
+        INGRESO = 'ingreso', 'Ingreso'
+        VENTA = 'venta', 'Venta'
+        CANCELACION = 'cancelacion', 'Cancelación'
+        AJUSTE = 'ajuste', 'Ajuste'
+
     variante = models.ForeignKey(
-        Variante, on_delete=models.SET_NULL, null=True, blank=True, related_name='imagenes'
+        Variante, on_delete=models.PROTECT, related_name='movimientos_stock'
+    )
+    motivo = models.CharField(max_length=20, choices=Motivo.choices)
+    cantidad = models.IntegerField(help_text='Positiva entra, negativa sale.')
+    nota = models.CharField(max_length=200, blank=True)
+    creado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+        verbose_name='hecho por',
+    )
+    creado_en = models.DateTimeField('fecha', auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'movimiento de stock'
+        verbose_name_plural = 'movimientos de stock'
+        ordering = ['-creado_en', '-id']
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(cantidad=0),
+                name='movimiento_stock_cantidad_no_cero',
+                violation_error_message='La cantidad del movimiento no puede ser cero.',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.get_motivo_display()} {self.cantidad:+d}'
+
+
+class Imagen(models.Model):
+    """Foto de un modelo, de un color en particular o general (sin color)."""
+
+    producto = models.ForeignKey(
+        Producto, on_delete=models.CASCADE, related_name='imagenes', verbose_name='modelo'
+    )
+    color = models.ForeignKey(
+        Color, on_delete=models.PROTECT, null=True, blank=True, related_name='imagenes'
     )
     archivo = models.ImageField('foto', upload_to='productos/')
     texto_alternativo = models.CharField(max_length=150, blank=True)
     orden = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
-        verbose_name = 'foto del producto'
-        verbose_name_plural = 'fotos del producto'
+        verbose_name = 'foto'
+        verbose_name_plural = 'fotos'
         ordering = ['orden', 'id']
 
     def __str__(self):

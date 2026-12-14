@@ -1,25 +1,12 @@
 # Registro de modelos en el panel, decoradores y mensajes al usuario.
 from django.contrib import admin, messages
-# Arma HTML escapando los valores, para que no se pueda inyectar HTML en el panel.
-from django.utils.html import format_html
 # IntegrityError: el error de la base cuando se viola una restricción (ej. slug repetido).
 from django.db import IntegrityError, transaction
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
-from unfold.admin import ModelAdmin, StackedInline, TabularInline
-from .forms import VarianteFormSet, crear_form_variante
+from unfold.admin import ModelAdmin
 
-from .models import (
-    Atributo,
-    Categoria,
-    ImagenProducto,
-    Personalizacion,
-    Producto,
-    ProductoAtributo,
-    ProductoPersonalizacion,
-    ValorAtributo,
-    Variante,
-)
-from django import forms
+from .models import Categoria
+
 
 class EliminadosFilter(admin.SimpleListFilter):
     """Filtro de la barra lateral: muestra los no eliminados (por defecto) o los eliminados."""
@@ -55,7 +42,7 @@ class EliminadosFilter(admin.SimpleListFilter):
 
 
 class BorradoLogicoAdmin(ModelAdmin):
-    """Base para los paneles de modelos con borrado lógico (categorías y productos).
+    """Base para los paneles de modelos con borrado lógico (categorías, modelos y variantes).
 
     Borrar marca la fecha de eliminación en vez de borrar la fila, y la acción
     "Restaurar" la devuelve. Así nunca se pierde un producto que ya se vendió.
@@ -128,183 +115,9 @@ class CategoriaAdmin(BorradoLogicoAdmin):
     list_display = ['nombre', 'orden', 'activa']
     # Columnas que se pueden cambiar desde el listado, sin entrar a cada categoría.
     list_editable = ['orden', 'activa']
+    # Campos del formulario.
+    fields = ['nombre', 'slug', 'orden', 'activa']
     # Campos en los que busca el buscador del listado.
     search_fields = ['nombre']
     # Completa el slug a partir del nombre mientras se escribe (sin acentos ni espacios).
     prepopulated_fields = {'slug': ['nombre']}
-
-
-class ValorAtributoInline(TabularInline):
-    """Valores de un atributo (Rosa, Negro, Chica…). Si el atributo es un color, se eligen con una paleta."""
-
-    # Modelo que se edita en esta tabla.
-    model = ValorAtributo
-    # Una fila vacía para cargar un valor nuevo.
-    extra = 1
-
-    def get_fields(self, request, obj=None):
-        # obj es el atributo. La columna de color aparece solo si el atributo es un color.
-        if obj is not None and obj.usa_color:
-            return ['valor', 'color_hex', 'orden']
-        return ['valor', 'orden']
-
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == 'color_hex':
-            # Selector de color del navegador: se elige el color y el código se completa solo.
-            kwargs['widget'] = forms.TextInput(
-                attrs={'type': 'color', 'style': 'width: 56px; height: 36px; cursor: pointer;'}
-            )
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
-
-
-# Registra Atributo en el panel con esta configuración.
-@admin.register(Atributo)
-class AtributoAdmin(ModelAdmin):
-    """Panel de atributos (Color, Tamaño, Material) con sus valores en la misma pantalla."""
-
-    # Columnas del listado.
-    list_display = ['nombre', 'usa_color', 'orden']
-    # Tablas que se muestran debajo del formulario: acá, los valores del atributo.
-    inlines = [ValorAtributoInline]
-
-    def get_inlines(self, request, obj):
-        # En el alta no se muestran los valores: la columna de color depende de
-        # «es un color», que todavía no está guardado.
-        if obj is None:
-            return []
-        return self.inlines
-
-    def add_view(self, request, form_url='', extra_context=None):
-        # Aviso en la pantalla de alta, para que la dueña sepa cómo seguir.
-        if request.method == 'GET':
-            messages.info(
-                request,
-                'Escribí el nombre del atributo, tildá «es un color» si corresponde y tocá '
-                '«Guardar y continuar editando». Después vas a poder cargar sus valores.',
-            )
-        return super().add_view(request, form_url, extra_context)
-
-# Registra Personalizacion en el panel con esta configuración.
-@admin.register(Personalizacion)
-class PersonalizacionAdmin(ModelAdmin):
-    """Panel de personalizaciones reutilizables (ej. bordado), con su precio extra."""
-
-    # Columnas del listado.
-    list_display = ['nombre', 'precio_extra', 'requiere_texto', 'max_caracteres', 'activa']
-    # Filtros de la barra lateral del listado.
-    list_filter = ['activa']
-
-
-class ProductoAtributoInline(TabularInline):
-    """Atributos por los que varía el producto (ej. Color y Tamaño). Definen sus variantes."""
-
-    # Tabla intermedia entre producto y atributo.
-    model = ProductoAtributo
-    # Sin filas vacías: se agregan con el botón para agregar otra fila.
-    extra = 0
-
-
-class ProductoPersonalizacionInline(TabularInline):
-    """Personalizaciones que se ofrecen para este producto."""
-
-    # Tabla intermedia entre producto y personalización.
-    model = ProductoPersonalizacion
-    # Sin filas vacías: se agregan con el botón para agregar otra fila.
-    extra = 0
-
-
-class ImagenProductoInline(StackedInline):
-    """Fotos del producto como tarjetas (se leen mejor en el celular), con vistas previas y orden."""
-
-    # Modelo de las fotos.
-    model = ImagenProducto
-    # Una fila vacía, lista para subir una foto.
-    extra = 1
-    # Columnas de la tabla. La variante queda afuera hasta que las variantes estén en el panel.
-    fields = ['vista_previa', 'archivo', 'texto_alternativo', 'orden']
-    # Se muestran pero no se editan. vista_previa es un método de esta clase, no un campo del modelo.
-    readonly_fields = ['vista_previa']
-
-    # Convierte el método en una columna; description es el título que se ve.
-    @admin.display(description='Vista previa')
-    def vista_previa(self, obj):
-        """Miniatura de la foto ya guardada, o una raya si todavía no hay foto."""
-        # Solo una foto guardada tiene URL; una fila nueva todavía no.
-        if obj.pk and obj.archivo:
-            # format_html escapa la URL antes de insertarla en el HTML.
-            return format_html(
-                '<img src="{}" style="height: 80px; border-radius: 6px;">', obj.archivo.url
-            )
-        return '—'
-
-
-class VarianteInline(TabularInline):
-    """Variantes del producto: un selector por cada atributo del producto, más precio, SKU y activa."""
-
-    # Modelo que se edita en esta tabla.
-    model = Variante
-    # Validación del conjunto: combinaciones repetidas.
-    formset = VarianteFormSet
-    # Una fila vacía para cargar una variante nueva.
-    extra = 1
-
-    def atributos_del_producto(self, producto):
-        """Atributos por los que varía el producto, en orden."""
-        if producto is None:
-            return []
-        return list(producto.atributos.order_by('orden', 'nombre'))
-
-    def get_fields(self, request, obj=None):
-        # obj es el producto, el registro "padre" de este inline.
-        selectores = [f'atributo_{atributo.pk}' for atributo in self.atributos_del_producto(obj)]
-        return [*selectores, 'precio', 'sku', 'activa']
-
-    def get_formset(self, request, obj=None, **kwargs):
-        # El formulario se arma para este producto, con un selector por atributo.
-        kwargs['form'] = crear_form_variante(self.atributos_del_producto(obj))
-        return super().get_formset(request, obj, **kwargs)
-
-# Registra Producto en el panel con esta configuración.
-@admin.register(Producto)
-class ProductoAdmin(BorradoLogicoAdmin):
-    """Panel de productos: listado con búsqueda y filtros, formulario por secciones y
-    tablas de atributos, personalizaciones y fotos."""
-
-    # Columnas del listado.
-    list_display = ['nombre', 'categoria', 'precio', 'activo', 'destacado', 'hecho_a_pedido']
-    # Se pueden activar o destacar productos desde el listado, sin entrar a cada uno.
-    list_editable = ['activo', 'destacado']
-    # Filtros de la barra lateral del listado.
-    list_filter = ['categoria', 'activo', 'destacado', 'hecho_a_pedido']
-    # Campos en los que busca el buscador del listado.
-    search_fields = ['nombre']
-    # Trae la categoría en la misma consulta que los productos: evita una consulta
-    # extra por cada fila del listado (el problema N+1).
-    list_select_related = ['categoria']
-    # Completa el slug a partir del nombre mientras se escribe.
-    prepopulated_fields = {'slug': ['nombre']}
-    # Secciones del formulario. None es una sección sin título.
-    fieldsets = [
-        (None, {'fields': ['categoria', 'nombre', 'slug', 'descripcion']}),
-        ('Precio', {'fields': ['precio']}),
-        ('Opciones', {'fields': ['activo', 'destacado', 'hecho_a_pedido']}),
-    ]
-    # Tablas que se muestran debajo del formulario, en este orden.
-    inlines = [ProductoAtributoInline, VarianteInline, ProductoPersonalizacionInline, ImagenProductoInline]
-    
-    def get_inlines(self, request, obj):
-        # En el alta no se muestran las variantes: sus selectores dependen de los
-        # atributos, que todavía no están guardados.
-        if obj is None:
-            return [inline for inline in self.inlines if inline is not VarianteInline]
-        return self.inlines
-
-    def add_view(self, request, form_url='', extra_context=None):
-        # Aviso en la pantalla de alta, para que la dueña sepa cómo seguir.
-        if request.method == 'GET':
-            messages.info(
-                request,
-                'Cargá los datos del producto y sus atributos, y tocá «Guardar y continuar '
-                'editando». Después vas a poder cargar las variantes.',
-            )
-        return super().add_view(request, form_url, extra_context)
