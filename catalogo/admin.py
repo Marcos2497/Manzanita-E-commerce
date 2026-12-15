@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 # format_html arma HTML escapando los valores que se le pasan.
 from django.utils.html import format_html
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
-from unfold.admin import ModelAdmin, TabularInline, StackedInline
+from unfold.admin import ModelAdmin, StackedInline
 
 from .forms import ColorForm, MaterialForm, ProductoForm, TamanoFormSet
 from .models import Categoria, Color, Material, Producto, Tamano
@@ -134,7 +134,7 @@ class TamanoInline(StackedInline):
     fields = ['nombre', 'ancho_cm', 'alto_cm', 'profundidad_cm', 'capacidad_litros', 'orden']
     # Sin filas vacías de más: se agregan con el botón.
     extra = 0
-    # Plantilla que Unfold muestra arriba de la tabla, con la ayuda.
+    # Plantilla que Unfold muestra antes de las tarjetas de tamaños, con la ayuda.
     template_before = 'catalogo/admin/tamanos_ayuda.html'
 
 
@@ -147,6 +147,18 @@ class ProductoAdmin(BorradoLogicoAdmin):
 
     form = ProductoForm
     inlines = [TamanoInline]
+    list_display = ['nombre', 'categoria', 'activo', 'destacado']
+    list_editable = ['destacado']
+    list_filter = ['categoria', 'activo', 'destacado']
+    search_fields = ['nombre']
+    # Trae la categoría en la misma consulta del listado.
+    list_select_related = ['categoria']
+    fieldsets = [
+        ('Datos', {'fields': ['categoria', 'nombre', 'slug', 'descripcion']}),
+        ('Opciones', {'fields': ['destacado', 'activo']}),
+    ]
+    prepopulated_fields = {'slug': ['nombre']}
+
     def save_related(self, request, form, formsets, change):
         """Guarda los inlines y recién ahí controla si el modelo se puede publicar."""
         # Primero se guardan los inlines (tamaños; más adelante, variantes y fotos).
@@ -160,17 +172,6 @@ class ProductoAdmin(BorradoLogicoAdmin):
             modelo.activo = False
             modelo.save(update_fields=['activo', 'actualizado_en'])
             messages.warning(request, 'Se guardó sin publicar. ' + ' '.join(faltantes))
-    list_display = ['nombre', 'categoria', 'activo', 'destacado']
-    list_editable = ['destacado']
-    list_filter = ['categoria', 'activo', 'destacado']
-    search_fields = ['nombre']
-    # Trae la categoría en la misma consulta del listado.
-    list_select_related = ['categoria']
-    fieldsets = [
-        ('Datos', {'fields': ['categoria', 'nombre', 'slug', 'descripcion']}),
-        ('Opciones', {'fields': ['destacado', 'activo']}),
-    ]
-    prepopulated_fields = {'slug': ['nombre']}
 
 
 @admin.register(Color)

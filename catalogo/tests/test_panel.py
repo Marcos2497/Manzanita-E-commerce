@@ -14,7 +14,10 @@ from .utilidades import (
     crear_variante,
 )
 
-class PublicarDesdeElPanelTests(PanelTestCase):   # usá el nombre real
+
+class PublicarDesdeElPanelTests(PanelTestCase):
+    """Publicar desde el formulario del modelo respeta faltantes_para_publicar()."""
+
     def test_no_publica_un_modelo_sin_variantes(self):
         categoria = crear_categoria()
         respuesta = self.client.post(
