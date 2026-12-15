@@ -9,13 +9,15 @@ from unfold.admin import ModelAdmin, StackedInline
 
 from .forms import (
     ColorForm,
+    FormSetDelModelo,
+    ImagenForm,
     MaterialForm,
     ProductoForm,
     TamanoFormSet,
     VarianteForm,
     VarianteFormSet,
 )
-from .models import Categoria, Color, Material, Producto, Tamano, Variante
+from .models import Categoria, Color, Imagen, Material, Producto, Tamano, Variante
 
 
 class EliminadosFilter(admin.SimpleListFilter):
@@ -164,6 +166,8 @@ class VarianteInline(StackedInline):
     can_delete = False
     # Stock de solo lectura: se cambia con ajustar_stock(), que deja el movimiento (bloque 7).
     readonly_fields = ['stock']
+    # Después de las variantes: el aviso de que las fotos se suben con las variantes guardadas.
+    template_after = 'catalogo/admin/fotos_ayuda.html'
 
     def get_fields(self, request, obj=None):
         """Campos por filas. obj es el modelo (Producto), no la variante."""
@@ -183,15 +187,45 @@ class VarianteInline(StackedInline):
         return super().get_queryset(request).select_related('color', 'material', 'tamano')
 
 
+class ImagenInline(StackedInline):
+    """Fotos del modelo, cada una de un color de sus variantes o general (sin color).
+
+    ProductoAdmin.get_inline_instances lo muestra solo si el modelo tiene variantes. Las
+    fotos se borran desde la tarjeta: no tienen borrado lógico, e Imagen.delete() borra
+    también el archivo del storage.
+    """
+
+    model = Imagen
+    form = ImagenForm
+    formset = FormSetDelModelo
+    fields = ['vista_previa', 'archivo', 'color', 'texto_alternativo', 'orden']
+    readonly_fields = ['vista_previa']
+    extra = 0
+
+    @admin.display(description='vista previa')
+    def vista_previa(self, obj):
+        if not (obj and obj.pk and obj.archivo):
+            return '—'
+        return format_html(
+            '<img src="{}" alt="" loading="lazy" '
+            'style="max-height:6rem;max-width:6rem;object-fit:cover;border-radius:.5rem;">',
+            obj.archivo.url,
+        )
+
+    def get_queryset(self, request):
+        # El título de cada tarjeta usa el color: en la misma consulta.
+        return super().get_queryset(request).select_related('color')
+
+
 @admin.register(Producto)
 class ProductoAdmin(BorradoLogicoAdmin):
-    """Panel de modelos (Producto en el código), con sus tamaños y variantes.
+    """Panel de modelos (Producto en el código), con sus tamaños, variantes y fotos.
 
     "Publicado" no se edita desde el listado: publicar va a tener una regla (bloque 8).
     """
 
     form = ProductoForm
-    inlines = [TamanoInline, VarianteInline]
+    inlines = [TamanoInline, VarianteInline, ImagenInline]
     list_display = ['nombre', 'categoria', 'activo', 'destacado']
     list_editable = ['destacado']
     list_filter = ['categoria', 'activo', 'destacado']
@@ -205,15 +239,19 @@ class ProductoAdmin(BorradoLogicoAdmin):
     prepopulated_fields = {'slug': ['nombre']}
 
     def get_inline_instances(self, request, obj=None):
-        """Las variantes aparecen solo al editar un modelo que ya tiene tamaños guardados."""
+        """Variantes, solo si el modelo ya tiene tamaños guardados; fotos, si tiene variantes."""
         instancias = super().get_inline_instances(request, obj)
+        ocultos = []
         if obj is None or not obj.tamanos.exists():
-            instancias = [i for i in instancias if not isinstance(i, VarianteInline)]
-        return instancias
+            ocultos.append(VarianteInline)
+        # obj.variantes no incluye las eliminadas.
+        if obj is None or not obj.variantes.exists():
+            ocultos.append(ImagenInline)
+        return [i for i in instancias if not isinstance(i, tuple(ocultos))]
 
     def save_related(self, request, form, formsets, change):
         """Guarda los inlines y recién ahí controla si el modelo se puede publicar."""
-        # Primero se guardan los inlines (tamaños y variantes; más adelante, fotos).
+        # Primero se guardan los inlines (tamaños, variantes y fotos).
         super().save_related(request, form, formsets, change)
         modelo = form.instance
         if not modelo.activo:

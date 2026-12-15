@@ -1,12 +1,14 @@
-"""Pantallas del panel del catálogo: modelos con sus tamaños y variantes, colores y materiales."""
+"""Pantallas del panel del catálogo: modelos con sus tamaños, variantes y fotos, colores y
+materiales."""
 
 from decimal import Decimal
 
 from django.urls import reverse
 
-from catalogo.models import COMBINACION_REPETIDA, Producto, Tamano, Variante
+from catalogo.models import COMBINACION_REPETIDA, Imagen, Producto, Tamano, Variante
 
 from .utilidades import (
+    MediaTemporalMixin,
     PanelTestCase,
     crear_categoria,
     crear_color,
@@ -14,6 +16,7 @@ from .utilidades import (
     crear_producto,
     crear_tamano,
     crear_variante,
+    foto_de_prueba,
 )
 
 
@@ -28,9 +31,10 @@ def formulario_de_control(prefijo, total=0, iniciales=0):
 
 
 def datos_del_modelo(producto):
-    """El POST del formulario del modelo, sin tocar tamaños ni variantes.
+    """El POST del formulario del modelo, sin tocar tamaños, variantes ni fotos.
 
-    Con INITIAL_FORMS en 0, los tamaños y variantes guardados no se procesan.
+    Con INITIAL_FORMS en 0, los tamaños, variantes y fotos guardados no se procesan. Los
+    datos de un inline que no se muestra se ignoran.
     """
     return {
         'categoria': producto.categoria_id,
@@ -39,6 +43,7 @@ def datos_del_modelo(producto):
         'descripcion': producto.descripcion,
         **formulario_de_control('tamanos'),
         **formulario_de_control('variantes'),
+        **formulario_de_control('imagenes'),
     }
 
 
@@ -315,3 +320,89 @@ class GuardarVariantesTests(PanelTestCase):
         respuesta = self.guardar(self.tarjeta(acepta_bordado='on', precio_bordado='1500'))
         tarjeta = formset_de(respuesta, 'variantes').forms[0]
         self.assertEqual(tarjeta.errors['max_letras_bordado'], ['Indicá el máximo de letras.'])
+
+
+class FotosEnElPanelTests(MediaTemporalMixin, PanelTestCase):
+    """Tarjetas de fotos dentro del modelo y su efecto en la publicación."""
+
+    AYUDA = 'Cargá las variantes y guardá para subir las fotos de cada color.'
+
+    def setUp(self):
+        super().setUp()
+        self.producto = crear_producto(slug='kiri')
+        self.rosa = crear_color()
+        crear_variante(self.producto, color=self.rosa)
+
+    def subir_fotos(self, *colores, publicar=True):
+        """Guarda el modelo subiendo una foto nueva por cada color pedido."""
+        datos = {
+            **datos_del_modelo(self.producto),
+            **formulario_de_control('imagenes', total=len(colores)),
+        }
+        if publicar:
+            datos['activo'] = 'on'
+        for indice, color in enumerate(colores):
+            datos.update({
+                f'imagenes-{indice}-id': '',
+                f'imagenes-{indice}-producto': self.producto.pk,
+                f'imagenes-{indice}-archivo': foto_de_prueba(),
+                f'imagenes-{indice}-color': color.pk if color else '',
+                f'imagenes-{indice}-orden': str(indice),
+            })
+        return self.client.post(url_de_edicion(self.producto), datos, follow=True)
+
+    def test_la_edicion_con_fotos_responde_200(self):
+        Imagen.objects.create(producto=self.producto, color=self.rosa, archivo=foto_de_prueba())
+        Imagen.objects.create(producto=self.producto, archivo=foto_de_prueba())
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'Rosa · foto 1')
+        self.assertContains(respuesta, 'General · foto 1')
+        # Vista previa con la foto optimizada.
+        self.assertContains(respuesta, '<img src="/media/productos/kiri-')
+        self.assertContains(respuesta, 'la tienda usa el nombre del modelo y el color')
+        self.assertNotContains(respuesta, self.AYUDA)
+
+    def test_sin_variantes_no_muestra_las_fotos(self):
+        sin_variantes = crear_producto(slug='luna', nombre='Luna')
+        crear_tamano(sin_variantes)
+        respuesta = self.client.get(url_de_edicion(sin_variantes))
+        self.assertIsNone(formset_de(respuesta, 'imagenes'))
+        self.assertContains(respuesta, self.AYUDA)
+
+    def test_el_selector_solo_ofrece_los_colores_de_las_variantes(self):
+        crear_color(nombre='Azul', hex='#0000FF')
+        gris = crear_color(nombre='Gris', hex='#888888')
+        crear_variante(self.producto, color=gris).eliminar()
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        campo = formset_de(respuesta, 'imagenes').empty_form.fields['color']
+        self.assertQuerySetEqual(campo.queryset, [self.rosa])
+        self.assertEqual(campo.empty_label, 'Sin color (foto general)')
+
+    def test_el_color_que_ya_tiene_la_foto_sigue_apareciendo(self):
+        azul = crear_color(nombre='Azul', hex='#0000FF')
+        Imagen.objects.create(producto=self.producto, color=azul, archivo=foto_de_prueba())
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        formset = formset_de(respuesta, 'imagenes')
+        self.assertIn(azul, formset.forms[0].fields['color'].queryset)
+        self.assertNotIn(azul, formset.empty_form.fields['color'].queryset)
+
+    def test_con_2_fotos_de_cada_color_queda_publicado(self):
+        respuesta = self.subir_fotos(self.rosa, self.rosa)
+        self.assertEqual(respuesta.status_code, 200)
+        self.producto.refresh_from_db()
+        self.assertTrue(self.producto.activo)
+        self.assertEqual(self.producto.imagenes.count(), 2)
+        self.assertNotContains(respuesta, 'Se guardó sin publicar')
+
+    def test_con_1_foto_de_un_color_queda_sin_publicar_y_avisa(self):
+        respuesta = self.subir_fotos(self.rosa)
+        self.producto.refresh_from_db()
+        self.assertFalse(self.producto.activo)
+        self.assertContains(respuesta, 'Se guardó sin publicar.')
+        self.assertContains(respuesta, 'Faltan fotos del color Rosa: tiene 1 de 2.')
+
+    def test_las_fotos_generales_no_cuentan_para_un_color(self):
+        self.subir_fotos(self.rosa, None)
+        self.producto.refresh_from_db()
+        self.assertFalse(self.producto.activo)

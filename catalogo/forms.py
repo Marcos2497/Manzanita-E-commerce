@@ -2,12 +2,21 @@
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db.models import Q
-# Formset base de los inlines de Unfold (agrega paginación); el de tamaños hereda de él.
+# Formset base de los inlines de Unfold (agrega paginación); los de este archivo heredan de él.
 from unfold.forms import PaginationInlineFormSet
 # Clases de Unfold para que los campos declarados acá tomen el mismo diseño que el resto.
 from unfold.widgets import COLOR_CLASSES, UnfoldBooleanWidget
 
-from .models import COMBINACION_REPETIDA, Categoria, Color, Material, Producto, Tamano, Variante
+from .models import (
+    COMBINACION_REPETIDA,
+    Categoria,
+    Color,
+    Imagen,
+    Material,
+    Producto,
+    Tamano,
+    Variante,
+)
 
 # Texto de ayuda del campo "activo" en colores y materiales.
 AYUDA_DESACTIVAR_COLOR = 'Si el color ya no se usa, desactivalo en vez de borrarlo.'
@@ -188,12 +197,18 @@ class VarianteForm(forms.ModelForm):
             self.add_error(None, error)
 
 
-class VarianteFormSet(PaginationInlineFormSet):
-    """Variantes de un modelo. Compara las tarjetas entre sí para no repetir combinaciones."""
+class FormSetDelModelo(PaginationInlineFormSet):
+    """Base de los inlines del modelo: cada tarjeta recibe el modelo (producto=...).
+
+    Lo usan los selectores que dependen del modelo (tamaños, colores de las fotos).
+    """
 
     def get_form_kwargs(self, index):
-        # Cada tarjeta recibe el modelo, para armar el selector de tamaños.
         return {**super().get_form_kwargs(index), 'producto': self.instance}
+
+
+class VarianteFormSet(FormSetDelModelo):
+    """Variantes de un modelo. Compara las tarjetas entre sí para no repetir combinaciones."""
 
     def clean(self):
         super().clean()
@@ -213,3 +228,33 @@ class VarianteFormSet(PaginationInlineFormSet):
                 form.add_error(None, COMBINACION_REPETIDA)
             else:
                 vistas.add(combinacion)
+
+
+class ImagenForm(forms.ModelForm):
+    """Tarjeta de foto dentro del modelo.
+
+    Color: solo los de las variantes no eliminadas del modelo, más el que la foto ya tiene.
+    Vacío es una foto general.
+    """
+
+    class Meta:
+        model = Imagen
+        fields = ['archivo', 'color', 'texto_alternativo', 'orden']
+        help_texts = {
+            'texto_alternativo': 'Si queda vacío, la tienda usa el nombre del modelo y el color.',
+        }
+
+    def __init__(self, *args, producto=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'color' not in self.fields:
+            return
+        de_las_variantes = (
+            Q(variantes__producto=producto, variantes__eliminado_en__isnull=True)
+            if producto is not None
+            else Q(pk__in=[])
+        )
+        campo = self.fields['color']
+        campo.queryset = Color.objects.filter(
+            de_las_variantes | Q(pk=self.instance.color_id)
+        ).distinct()
+        campo.empty_label = 'Sin color (foto general)'

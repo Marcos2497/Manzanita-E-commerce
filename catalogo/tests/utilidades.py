@@ -6,7 +6,6 @@ import tempfile
 from decimal import Decimal
 from io import BytesIO
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -67,14 +66,16 @@ def crear_fotos(producto, color, cantidad):
     ]
 
 
-# En los tests no se corre collectstatic, así que el manifiesto de WhiteNoise no existe.
-# El panel se prueba con el almacenamiento de estáticos simple de Django.
-@override_settings(
-    STORAGES={
-        **settings.STORAGES,
-        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
-    }
-)
+# Almacenamiento de los tests:
+# - estáticos simples: no se corre collectstatic, así que el manifiesto de WhiteNoise no existe;
+# - fotos en disco local aunque R2_BUCKET esté en el entorno: los tests nunca escriben en el bucket.
+ALMACENAMIENTO_DE_PRUEBA = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+}
+
+
+@override_settings(STORAGES=ALMACENAMIENTO_DE_PRUEBA)
 class PanelTestCase(TestCase):
     """Base para los tests del panel: un superusuario con la sesión iniciada."""
 
@@ -91,8 +92,7 @@ class PanelTestCase(TestCase):
 class MediaTemporalMixin:
     """Las fotos de los tests van a una carpeta temporal en disco, que se borra al final.
 
-    También fuerza el disco local aunque R2_BUCKET esté en el entorno: los tests nunca
-    escriben en el bucket.
+    Va antes de la clase base (ej. class X(MediaTemporalMixin, PanelTestCase)).
     """
 
     @classmethod
@@ -100,22 +100,14 @@ class MediaTemporalMixin:
         cls.media_root = tempfile.mkdtemp(prefix='manzanitas-media-')
         cls.addClassCleanup(shutil.rmtree, cls.media_root, ignore_errors=True)
         configuracion = override_settings(
-            MEDIA_ROOT=cls.media_root,
-            STORAGES={
-                'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
-                'staticfiles': {
-                    'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'
-                },
-            },
+            MEDIA_ROOT=cls.media_root, STORAGES=ALMACENAMIENTO_DE_PRUEBA
         )
         configuracion.enable()
         cls.addClassCleanup(configuracion.disable)
         super().setUpClass()
 
 
-def foto_de_prueba(
-    ancho=800, alto=600, formato='JPEG', modo='RGB', nombre=None, exif=None
-):
+def foto_de_prueba(ancho=800, alto=600, formato='JPEG', modo='RGB', nombre=None, exif=None):
     """Una foto generada en memoria, como la que sube el navegador."""
     imagen = Image.new(modo, (ancho, alto), color=(214, 40, 106, 128)[: len(modo)])
     contenido = BytesIO()

@@ -463,6 +463,19 @@ class Imagen(models.Model):
     def __str__(self):
         return self.texto_alternativo or self.archivo.name
 
+    def get_inline_title(self):
+        """Título de la tarjeta en el panel del modelo (Unfold lo busca con este nombre).
+
+        Ej. "Rosa · foto 1", o "General · foto 1" sin color. El número es la posición entre
+        las fotos del mismo color, en el orden en que las muestra la tienda.
+        """
+        mismo_color = Imagen.objects.filter(producto_id=self.producto_id, color_id=self.color_id)
+        anteriores = mismo_color.filter(
+            models.Q(orden__lt=self.orden) | models.Q(orden=self.orden, pk__lt=self.pk)
+        ).count()
+        nombre = self.color.nombre if self.color_id else 'General'
+        return f'{nombre} · foto {anteriores + 1}'
+
     def _archivo_es_nuevo(self):
         """True si se acaba de asignar un archivo subido (todavía no está en el storage)."""
         return bool(self.archivo) and not self.archivo._committed

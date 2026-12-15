@@ -1,0 +1,5 @@
+{# Después de las variantes (template_after de VarianteInline): aviso mientras no se pueden subir fotos. #}
+{# "original" es el modelo que se está editando; las fotos aparecen cuando tiene variantes guardadas. #}
+{% if not original.variantes.exists %}
+    {% include "unfold/helpers/help_text.html" with help_text="Cargá las variantes y guardá para subir las fotos de cada color." %}
+{% endif %}
