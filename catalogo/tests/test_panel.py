@@ -14,6 +14,27 @@ from .utilidades import (
     crear_variante,
 )
 
+class PublicarDesdeElPanelTests(PanelTestCase):   # usá el nombre real
+    def test_no_publica_un_modelo_sin_variantes(self):
+        categoria = crear_categoria()
+        respuesta = self.client.post(
+            reverse('admin:catalogo_producto_add'),
+            {
+                'categoria': categoria.pk,
+                'nombre': 'Kiri',
+                'slug': 'kiri',
+                'activo': 'on',
+                # Formulario de control del inline de tamaños (sin tamaños).
+                'tamanos-TOTAL_FORMS': '0',
+                'tamanos-INITIAL_FORMS': '0',
+                'tamanos-MIN_NUM_FORMS': '0',
+                'tamanos-MAX_NUM_FORMS': '1000',
+            },
+            follow=True,
+        )
+        self.assertFalse(Producto.objects.get(slug='kiri').activo)
+        self.assertContains(respuesta, 'Se guardó sin publicar')
+
 
 class PantallasDelPanelTests(PanelTestCase):
     """Listado, alta y edición de cada panel del catálogo responden 200."""

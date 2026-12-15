@@ -147,6 +147,19 @@ class ProductoAdmin(BorradoLogicoAdmin):
 
     form = ProductoForm
     inlines = [TamanoInline]
+    def save_related(self, request, form, formsets, change):
+        """Guarda los inlines y recién ahí controla si el modelo se puede publicar."""
+        # Primero se guardan los inlines (tamaños; más adelante, variantes y fotos).
+        super().save_related(request, form, formsets, change)
+        modelo = form.instance
+        if not modelo.activo:
+            return
+        faltantes = modelo.faltantes_para_publicar()
+        if faltantes:
+            # Se despublica tocando solo esos campos.
+            modelo.activo = False
+            modelo.save(update_fields=['activo', 'actualizado_en'])
+            messages.warning(request, 'Se guardó sin publicar. ' + ' '.join(faltantes))
     list_display = ['nombre', 'categoria', 'activo', 'destacado']
     list_editable = ['destacado']
     list_filter = ['categoria', 'activo', 'destacado']
