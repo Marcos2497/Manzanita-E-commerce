@@ -2,10 +2,13 @@
 from django.contrib import admin, messages
 # IntegrityError: el error de la base cuando se viola una restricción (ej. slug repetido).
 from django.db import IntegrityError, transaction
+# format_html arma HTML escapando los valores que se le pasan.
+from django.utils.html import format_html
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
 from unfold.admin import ModelAdmin
 
-from .models import Categoria
+from .forms import ColorForm, MaterialForm
+from .models import Categoria, Color, Material
 
 
 class EliminadosFilter(admin.SimpleListFilter):
@@ -121,3 +124,44 @@ class CategoriaAdmin(BorradoLogicoAdmin):
     search_fields = ['nombre']
     # Completa el slug a partir del nombre mientras se escribe (sin acentos ni espacios).
     prepopulated_fields = {'slug': ['nombre']}
+
+
+@admin.register(Color)
+class ColorAdmin(ModelAdmin):
+    """Panel de colores: se eligen con el selector del navegador y se desactivan en vez de borrarse."""
+
+    form = ColorForm
+    list_display = ['nombre', 'muestra', 'activo']
+    list_editable = ['activo']
+    list_filter = ['activo']
+    search_fields = ['nombre']
+    # "tiene_segundo_tono" es un campo del formulario, no del modelo.
+    fields = ['nombre', 'hex', 'tiene_segundo_tono', 'hex_secundario', 'activo']
+
+    @admin.display(description='muestra')
+    def muestra(self, obj):
+        """Círculo con el color; si tiene segundo tono, mitad y mitad."""
+        if obj.hex_secundario:
+            fondo = format_html(
+                'linear-gradient(90deg, {} 50%, {} 50%)', obj.hex, obj.hex_secundario
+            )
+        else:
+            fondo = obj.hex
+        return format_html(
+            '<span title="{}" style="display:inline-block;width:1.5rem;height:1.5rem;'
+            'border-radius:9999px;border:1px solid rgba(0,0,0,.15);background:{};"></span>',
+            obj.hex if not obj.hex_secundario else f'{obj.hex} / {obj.hex_secundario}',
+            fondo,
+        )
+
+
+@admin.register(Material)
+class MaterialAdmin(ModelAdmin):
+    """Panel de materiales: se desactivan en vez de borrarse."""
+
+    form = MaterialForm
+    list_display = ['nombre', 'activo']
+    list_editable = ['activo']
+    list_filter = ['activo']
+    search_fields = ['nombre']
+    fields = ['nombre', 'activo']
