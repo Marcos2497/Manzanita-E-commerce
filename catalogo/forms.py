@@ -7,7 +7,7 @@ from unfold.forms import PaginationInlineFormSet
 # Clases de Unfold para que los campos declarados acá tomen el mismo diseño que el resto.
 from unfold.widgets import COLOR_CLASSES, UnfoldBooleanWidget
 
-from .models import Categoria, Color, Material, Producto, Variante
+from .models import COMBINACION_REPETIDA, Categoria, Color, Material, Producto, Tamano, Variante
 
 # Texto de ayuda del campo "activo" en colores y materiales.
 AYUDA_DESACTIVAR_COLOR = 'Si el color ya no se usa, desactivalo en vez de borrarlo.'
@@ -114,3 +114,102 @@ class TamanoFormSet(PaginationInlineFormSet):
         if errores:
             raise ValidationError(errores)
         super().clean()
+
+
+# Campos de la restricción variante_combinacion_unica.
+CAMPOS_COMBINACION = {'producto', 'color', 'material', 'tamano'}
+
+
+class VarianteForm(forms.ModelForm):
+    """Tarjeta de variante dentro del modelo.
+
+    - Color y material: solo los activos, más el que la variante ya usa.
+    - Tamaño: solo los del modelo. Si el modelo tiene uno solo, el inline saca el campo
+      (ver VarianteInline.get_fields) y acá se asigna ese tamaño.
+    - Stock: no está en el formulario (es de solo lectura en el inline). Se cambia con
+      ajustar_stock(), que deja el movimiento.
+    """
+
+    class Meta:
+        model = Variante
+        fields = [
+            'color', 'material', 'tamano',
+            'precio', 'dias_fabricacion',
+            'acepta_bordado', 'precio_bordado', 'max_letras_bordado',
+            'activa', 'sku',
+        ]
+
+    def __init__(self, *args, producto=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Mismo criterio que la categoría en ProductoForm: el que ya usa se sigue mostrando.
+        if 'color' in self.fields:
+            self.fields['color'].queryset = Color.objects.filter(
+                Q(activo=True) | Q(pk=self.instance.color_id)
+            )
+        if 'material' in self.fields:
+            self.fields['material'].queryset = Material.objects.filter(
+                Q(activo=True) | Q(pk=self.instance.material_id)
+            )
+        if 'tamano' in self.fields:
+            self.fields['tamano'].queryset = (
+                Tamano.objects.filter(producto=producto) if producto else Tamano.objects.none()
+            )
+        elif producto is not None and not self.instance.tamano_id:
+            # Un solo tamaño: se asigna sin mostrar el selector.
+            self.instance.tamano = producto.tamanos.first()
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if not cleaned_data.get('acepta_bordado'):
+            # Sin bordado, se descarta lo que se haya escrito (como el segundo tono en ColorForm).
+            cleaned_data['precio_bordado'] = None
+            cleaned_data['max_letras_bordado'] = None
+        else:
+            if cleaned_data.get('precio_bordado') is None and 'precio_bordado' not in self.errors:
+                self.add_error('precio_bordado', 'Indicá el precio del bordado (0 si es gratis).')
+            if cleaned_data.get('max_letras_bordado') is None and (
+                'max_letras_bordado' not in self.errors
+            ):
+                self.add_error('max_letras_bordado', 'Indicá el máximo de letras.')
+        return cleaned_data
+
+    def validate_constraints(self):
+        super().validate_constraints()
+        if {'color', 'material', 'tamano'} & self.errors.keys():
+            return
+        # Django saltea en silencio la restricción de combinación única: su condición usa
+        # eliminado_en, que no está en el formulario (y el tamaño tampoco, si el modelo
+        # tiene uno solo). Se valida acá solo esa, con los campos que necesita.
+        necesarios = CAMPOS_COMBINACION | {'eliminado_en'}
+        excluidos = {campo.name for campo in Variante._meta.fields} - necesarios
+        try:
+            self.instance.validate_constraints(exclude=excluidos)
+        except ValidationError as error:
+            self.add_error(None, error)
+
+
+class VarianteFormSet(PaginationInlineFormSet):
+    """Variantes de un modelo. Compara las tarjetas entre sí para no repetir combinaciones."""
+
+    def get_form_kwargs(self, index):
+        # Cada tarjeta recibe el modelo, para armar el selector de tamaños.
+        return {**super().get_form_kwargs(index), 'producto': self.instance}
+
+    def clean(self):
+        super().clean()
+        # La restricción de la base es condicional (solo no eliminadas) y Django no compara
+        # esas entre formularios: dos tarjetas nuevas iguales llegarían a la base (error 500).
+        vistas = set()
+        for form in self.forms:
+            if not form.has_changed() and form.instance.pk is None:
+                continue
+            if not hasattr(form, 'cleaned_data') or form.errors:
+                continue
+            # Con el formulario válido, la instancia ya tiene los valores de la tarjeta
+            # (también el tamaño asignado solo, cuando el modelo tiene uno).
+            variante = form.instance
+            combinacion = (variante.color_id, variante.material_id, variante.tamano_id)
+            if combinacion in vistas:
+                form.add_error(None, COMBINACION_REPETIDA)
+            else:
+                vistas.add(combinacion)

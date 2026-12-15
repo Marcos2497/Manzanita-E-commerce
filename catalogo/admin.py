@@ -7,8 +7,15 @@ from django.utils.html import format_html
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
 from unfold.admin import ModelAdmin, StackedInline
 
-from .forms import ColorForm, MaterialForm, ProductoForm, TamanoFormSet
-from .models import Categoria, Color, Material, Producto, Tamano
+from .forms import (
+    ColorForm,
+    MaterialForm,
+    ProductoForm,
+    TamanoFormSet,
+    VarianteForm,
+    VarianteFormSet,
+)
+from .models import Categoria, Color, Material, Producto, Tamano, Variante
 
 
 class EliminadosFilter(admin.SimpleListFilter):
@@ -136,17 +143,55 @@ class TamanoInline(StackedInline):
     extra = 0
     # Plantilla que Unfold muestra antes de las tarjetas de tamaños, con la ayuda.
     template_before = 'catalogo/admin/tamanos_ayuda.html'
+    # Y después: el aviso de que las variantes se cargan con los tamaños ya guardados.
+    template_after = 'catalogo/admin/variantes_ayuda.html'
+
+
+class VarianteInline(StackedInline):
+    """Variantes dentro del modelo, en tarjetas plegadas: puede haber muchas.
+
+    ProductoAdmin.get_inline_instances lo muestra solo si el modelo ya tiene tamaños guardados.
+    """
+
+    model = Variante
+    form = VarianteForm
+    formset = VarianteFormSet
+    # Tarjetas plegadas; Unfold abre las que tienen errores.
+    collapsible = True
+    extra = 0
+    # Para dejar de vender una variante se destilda "activa". El borrado de los inlines
+    # borra la fila de verdad y choca con los movimientos de stock (PROTECT): bloque 9.
+    can_delete = False
+    # Stock de solo lectura: se cambia con ajustar_stock(), que deja el movimiento (bloque 7).
+    readonly_fields = ['stock']
+
+    def get_fields(self, request, obj=None):
+        """Campos por filas. obj es el modelo (Producto), no la variante."""
+        combinacion = ('color', 'material', 'tamano')
+        if obj is not None and obj.tamanos.count() == 1:
+            # Un solo tamaño: no se muestra el selector y VarianteForm lo asigna.
+            combinacion = ('color', 'material')
+        return [
+            combinacion,
+            ('precio', 'stock', 'dias_fabricacion'),
+            ('acepta_bordado', 'precio_bordado', 'max_letras_bordado'),
+            ('activa', 'sku'),
+        ]
+
+    def get_queryset(self, request):
+        # El título de cada tarjeta usa color, material y tamaño: en la misma consulta.
+        return super().get_queryset(request).select_related('color', 'material', 'tamano')
 
 
 @admin.register(Producto)
 class ProductoAdmin(BorradoLogicoAdmin):
-    """Panel de modelos (Producto en el código), con sus tamaños.
+    """Panel de modelos (Producto en el código), con sus tamaños y variantes.
 
     "Publicado" no se edita desde el listado: publicar va a tener una regla (bloque 8).
     """
 
     form = ProductoForm
-    inlines = [TamanoInline]
+    inlines = [TamanoInline, VarianteInline]
     list_display = ['nombre', 'categoria', 'activo', 'destacado']
     list_editable = ['destacado']
     list_filter = ['categoria', 'activo', 'destacado']
@@ -159,9 +204,16 @@ class ProductoAdmin(BorradoLogicoAdmin):
     ]
     prepopulated_fields = {'slug': ['nombre']}
 
+    def get_inline_instances(self, request, obj=None):
+        """Las variantes aparecen solo al editar un modelo que ya tiene tamaños guardados."""
+        instancias = super().get_inline_instances(request, obj)
+        if obj is None or not obj.tamanos.exists():
+            instancias = [i for i in instancias if not isinstance(i, VarianteInline)]
+        return instancias
+
     def save_related(self, request, form, formsets, change):
         """Guarda los inlines y recién ahí controla si el modelo se puede publicar."""
-        # Primero se guardan los inlines (tamaños; más adelante, variantes y fotos).
+        # Primero se guardan los inlines (tamaños y variantes; más adelante, fotos).
         super().save_related(request, form, formsets, change)
         modelo = form.instance
         if not modelo.activo:

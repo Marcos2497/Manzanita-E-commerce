@@ -1,8 +1,10 @@
-"""Pantallas del panel del catálogo y el borrado de tamaños en uso."""
+"""Pantallas del panel del catálogo: modelos con sus tamaños y variantes, colores y materiales."""
+
+from decimal import Decimal
 
 from django.urls import reverse
 
-from catalogo.models import Producto, Tamano
+from catalogo.models import COMBINACION_REPETIDA, Producto, Tamano, Variante
 
 from .utilidades import (
     PanelTestCase,
@@ -13,6 +15,56 @@ from .utilidades import (
     crear_tamano,
     crear_variante,
 )
+
+
+def formulario_de_control(prefijo, total=0, iniciales=0):
+    """Los campos ocultos que Django pide en cada inline (ManagementForm)."""
+    return {
+        f'{prefijo}-TOTAL_FORMS': str(total),
+        f'{prefijo}-INITIAL_FORMS': str(iniciales),
+        f'{prefijo}-MIN_NUM_FORMS': '0',
+        f'{prefijo}-MAX_NUM_FORMS': '1000',
+    }
+
+
+def datos_del_modelo(producto):
+    """El POST del formulario del modelo, sin tocar tamaños ni variantes.
+
+    Con INITIAL_FORMS en 0, los tamaños y variantes guardados no se procesan.
+    """
+    return {
+        'categoria': producto.categoria_id,
+        'nombre': producto.nombre,
+        'slug': producto.slug,
+        'descripcion': producto.descripcion,
+        **formulario_de_control('tamanos'),
+        **formulario_de_control('variantes'),
+    }
+
+
+def tarjeta_de_variante(indice, producto, **valores):
+    """Los campos de una tarjeta nueva de variante, con el prefijo del formset."""
+    campos = {
+        'id': '',
+        'producto': producto.pk,
+        'precio': '25000.00',
+        'dias_fabricacion': '5',
+        'activa': 'on',
+        **valores,
+    }
+    return {f'variantes-{indice}-{campo}': valor for campo, valor in campos.items()}
+
+
+def url_de_edicion(producto):
+    return reverse('admin:catalogo_producto_change', args=[producto.pk])
+
+
+def formset_de(respuesta, prefijo):
+    """El formset de un inline en la respuesta del panel, o None si no se muestra."""
+    for inline in respuesta.context['inline_admin_formsets']:
+        if inline.formset.prefix == prefijo:
+            return inline.formset
+    return None
 
 
 class PublicarDesdeElPanelTests(PanelTestCase):
@@ -27,11 +79,8 @@ class PublicarDesdeElPanelTests(PanelTestCase):
                 'nombre': 'Kiri',
                 'slug': 'kiri',
                 'activo': 'on',
-                # Formulario de control del inline de tamaños (sin tamaños).
-                'tamanos-TOTAL_FORMS': '0',
-                'tamanos-INITIAL_FORMS': '0',
-                'tamanos-MIN_NUM_FORMS': '0',
-                'tamanos-MAX_NUM_FORMS': '1000',
+                # En el alta solo está el inline de tamaños (sin tamaños).
+                **formulario_de_control('tamanos'),
             },
             follow=True,
         )
@@ -75,14 +124,8 @@ class BorrarTamanoTests(PanelTestCase):
         """El POST del formulario del modelo con el tamaño marcado para borrar."""
         producto, tamano = self.producto, self.tamano
         return {
-            'categoria': producto.categoria_id,
-            'nombre': producto.nombre,
-            'slug': producto.slug,
-            'descripcion': producto.descripcion,
-            'tamanos-TOTAL_FORMS': '1',
-            'tamanos-INITIAL_FORMS': '1',
-            'tamanos-MIN_NUM_FORMS': '0',
-            'tamanos-MAX_NUM_FORMS': '1000',
+            **datos_del_modelo(producto),
+            **formulario_de_control('tamanos', total=1, iniciales=1),
             'tamanos-0-id': tamano.pk,
             'tamanos-0-producto': producto.pk,
             'tamanos-0-nombre': tamano.nombre,
@@ -93,8 +136,7 @@ class BorrarTamanoTests(PanelTestCase):
         }
 
     def guardar(self):
-        url = reverse('admin:catalogo_producto_change', args=[self.producto.pk])
-        return self.client.post(url, self.datos_borrando_el_tamano())
+        return self.client.post(url_de_edicion(self.producto), self.datos_borrando_el_tamano())
 
     def test_tamano_en_uso_muestra_el_error_y_no_borra_nada(self):
         crear_variante(self.producto, tamano=self.tamano)
@@ -124,3 +166,152 @@ class BorrarTamanoTests(PanelTestCase):
         self.assertRedirects(respuesta, reverse('admin:catalogo_producto_changelist'))
         self.assertFalse(Tamano.objects.filter(pk=self.tamano.pk).exists())
         self.assertTrue(Producto.objects.filter(pk=self.producto.pk).exists())
+
+
+class InlineDeVariantesTests(PanelTestCase):
+    """Cuándo aparecen las tarjetas de variantes."""
+
+    AYUDA = 'Guardá el modelo con sus tamaños para cargar las variantes.'
+
+    def test_edicion_de_un_modelo_con_variantes_responde_200(self):
+        producto = crear_producto()
+        crear_variante(producto, activa=False)
+        respuesta = self.client.get(url_de_edicion(producto))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIsNotNone(formset_de(respuesta, 'variantes'))
+        # Título de la tarjeta, sin el nombre del modelo.
+        self.assertContains(respuesta, 'Rosa / Eco cuero / Único · inactiva')
+        self.assertNotContains(respuesta, self.AYUDA)
+
+    def test_el_alta_no_muestra_variantes(self):
+        respuesta = self.client.get(reverse('admin:catalogo_producto_add'))
+        self.assertIsNone(formset_de(respuesta, 'variantes'))
+        self.assertContains(respuesta, self.AYUDA)
+
+    def test_sin_tamanos_no_muestra_variantes(self):
+        respuesta = self.client.get(url_de_edicion(crear_producto()))
+        self.assertIsNone(formset_de(respuesta, 'variantes'))
+        self.assertContains(respuesta, self.AYUDA)
+
+
+class SelectoresDeVarianteTests(PanelTestCase):
+    """Opciones de color, material y tamaño en las tarjetas."""
+
+    def setUp(self):
+        super().setUp()
+        self.producto = crear_producto()
+        self.chica = crear_tamano(self.producto, nombre='Chica')
+        self.grande = crear_tamano(self.producto, nombre='Grande')
+        self.rosa = crear_color()
+        self.gris = crear_color(nombre='Gris', hex='#888888', activo=False)
+        self.cuero = crear_material()
+        self.lona = crear_material(nombre='Lona', activo=False)
+        self.tamano_ajeno = crear_tamano(crear_producto(slug='luna', nombre='Luna'), 'Mediana')
+
+    def tarjeta_nueva(self):
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        return formset_de(respuesta, 'variantes').empty_form
+
+    def test_no_ofrece_inactivos_ni_tamanos_de_otro_modelo(self):
+        campos = self.tarjeta_nueva().fields
+        self.assertQuerySetEqual(campos['color'].queryset, [self.rosa])
+        self.assertQuerySetEqual(campos['material'].queryset, [self.cuero])
+        self.assertQuerySetEqual(
+            campos['tamano'].queryset, [self.chica, self.grande], ordered=False
+        )
+
+    def test_el_color_inactivo_que_ya_usa_la_variante_sigue_apareciendo(self):
+        crear_variante(self.producto, color=self.gris, tamano=self.chica)
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        formset = formset_de(respuesta, 'variantes')
+        self.assertIn(self.gris, formset.forms[0].fields['color'].queryset)
+        # En una tarjeta nueva, no.
+        self.assertNotIn(self.gris, formset.empty_form.fields['color'].queryset)
+
+
+class GuardarVariantesTests(PanelTestCase):
+    """Guardar tarjetas de variantes desde el formulario del modelo."""
+
+    def setUp(self):
+        super().setUp()
+        self.producto = crear_producto()
+        self.unico = crear_tamano(self.producto)
+        self.rosa = crear_color()
+        self.cuero = crear_material()
+
+    def guardar(self, *tarjetas, iniciales=0):
+        datos = {
+            **datos_del_modelo(self.producto),
+            **formulario_de_control('variantes', total=len(tarjetas), iniciales=iniciales),
+        }
+        for indice, valores in enumerate(tarjetas):
+            datos.update(tarjeta_de_variante(indice, self.producto, **valores))
+        return self.client.post(url_de_edicion(self.producto), datos)
+
+    def tarjeta(self, **valores):
+        return {'color': self.rosa.pk, 'material': self.cuero.pk, **valores}
+
+    def test_con_un_solo_tamano_no_muestra_el_selector(self):
+        respuesta = self.client.get(url_de_edicion(self.producto))
+        self.assertNotIn('tamano', formset_de(respuesta, 'variantes').empty_form.fields)
+
+    def test_con_un_solo_tamano_se_guarda_con_ese_tamano(self):
+        respuesta = self.guardar(self.tarjeta())
+        self.assertRedirects(respuesta, reverse('admin:catalogo_producto_changelist'))
+        self.assertEqual(Variante.objects.get().tamano, self.unico)
+
+    def test_el_stock_arranca_en_0_aunque_llegue_un_valor(self):
+        self.guardar(self.tarjeta(stock='50'))
+        self.assertEqual(Variante.objects.get().stock, 0)
+
+    def test_dos_tarjetas_iguales_muestran_el_error_y_no_guardan_nada(self):
+        respuesta = self.guardar(self.tarjeta(), self.tarjeta())
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, COMBINACION_REPETIDA)
+        self.assertFalse(Variante.todos.exists())
+
+    def test_combinacion_que_ya_existe_muestra_el_error_en_la_tarjeta(self):
+        crear_variante(self.producto, color=self.rosa, material=self.cuero, tamano=self.unico)
+        respuesta = self.guardar(self.tarjeta())
+        tarjeta = formset_de(respuesta, 'variantes').forms[0]
+        self.assertIn(COMBINACION_REPETIDA, tarjeta.non_field_errors())
+        self.assertEqual(Variante.todos.count(), 1)
+
+    def test_combinacion_que_ya_existe_con_varios_tamanos(self):
+        # Con selector de tamaño también: Django sola no la validaba (error 500).
+        grande = crear_tamano(self.producto, nombre='Grande')
+        crear_variante(self.producto, color=self.rosa, material=self.cuero, tamano=grande)
+        respuesta = self.guardar(self.tarjeta(tamano=grande.pk))
+        tarjeta = formset_de(respuesta, 'variantes').forms[0]
+        self.assertIn(COMBINACION_REPETIDA, tarjeta.non_field_errors())
+        self.assertEqual(Variante.todos.count(), 1)
+
+    def test_bordado_destildado_vacia_los_campos(self):
+        self.guardar(self.tarjeta(precio_bordado='1500', max_letras_bordado='10'))
+        variante = Variante.objects.get()
+        self.assertFalse(variante.acepta_bordado)
+        self.assertIsNone(variante.precio_bordado)
+        self.assertIsNone(variante.max_letras_bordado)
+
+    def test_bordado_tildado_se_guarda(self):
+        self.guardar(
+            self.tarjeta(acepta_bordado='on', precio_bordado='0', max_letras_bordado='10')
+        )
+        variante = Variante.objects.get()
+        self.assertEqual(variante.precio_bordado, Decimal('0'))
+        self.assertEqual(variante.max_letras_bordado, 10)
+
+    def test_bordado_tildado_sin_precio_muestra_el_error_en_el_campo(self):
+        respuesta = self.guardar(self.tarjeta(acepta_bordado='on', max_letras_bordado='10'))
+        tarjeta = formset_de(respuesta, 'variantes').forms[0]
+        self.assertEqual(
+            tarjeta.errors['precio_bordado'], ['Indicá el precio del bordado (0 si es gratis).']
+        )
+        # Solo ese error: no se suma el mensaje general de la restricción de la base.
+        self.assertEqual(list(tarjeta.errors), ['precio_bordado'])
+        self.assertFalse(Variante.todos.exists())
+
+    def test_bordado_tildado_sin_maximo_de_letras_muestra_el_error_en_el_campo(self):
+        respuesta = self.guardar(self.tarjeta(acepta_bordado='on', precio_bordado='1500'))
+        tarjeta = formset_de(respuesta, 'variantes').forms[0]
+        self.assertEqual(tarjeta.errors['max_letras_bordado'], ['Indicá el máximo de letras.'])

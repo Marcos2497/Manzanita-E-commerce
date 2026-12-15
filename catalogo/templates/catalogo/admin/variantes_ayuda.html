@@ -1,0 +1,5 @@
+{# Después de los tamaños (template_after de TamanoInline): aviso mientras no se pueden cargar variantes. #}
+{# "original" es el modelo que se está editando; en el alta no existe. #}
+{% if not original or not original.tamanos.exists %}
+    {% include "unfold/helpers/help_text.html" with help_text="Guardá el modelo con sus tamaños para cargar las variantes." %}
+{% endif %}

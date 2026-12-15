@@ -15,6 +15,9 @@ NO_ELIMINADO = models.Q(eliminado_en__isnull=True)
 # Fotos mínimas de cada color de las variantes activas para publicar un modelo.
 FOTOS_POR_COLOR = 2
 
+# Lo usa la restricción de la base y el formset del panel, que compara las tarjetas entre sí.
+COMBINACION_REPETIDA = 'Este modelo ya tiene una variante con ese color, material y tamaño.'
+
 
 def campo_plata(**kwargs):
     """Plata: DecimalField(12, 2), según el CLAUDE.md."""
@@ -342,9 +345,7 @@ class Variante(BorradoLogico):
                 fields=['producto', 'color', 'material', 'tamano'],
                 condition=NO_ELIMINADO,
                 name='variante_combinacion_unica',
-                violation_error_message=(
-                    'Este modelo ya tiene una variante con ese color, material y tamaño.'
-                ),
+                violation_error_message=COMBINACION_REPETIDA,
             ),
         ]
 
@@ -361,6 +362,16 @@ class Variante(BorradoLogico):
     def descripcion(self):
         """Ej. "Rosa / Eco cuero / Grande". Es lo que copia el ítem del pedido."""
         return f'{self.color.nombre} / {self.material.nombre} / {self.tamano.nombre}'
+
+    def get_inline_title(self):
+        """Título de la tarjeta en el panel del modelo (Unfold lo busca con este nombre).
+
+        Sin el nombre del modelo, que ya está arriba. Ej. "Rosa / Eco cuero / Grande · inactiva".
+        """
+        titulo = self.descripcion()
+        if not self.activa:
+            titulo += ' · inactiva'
+        return titulo
 
     def _error_tamano(self):
         """Mensaje de error si el tamaño es de otro modelo; None si está bien."""
