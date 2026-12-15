@@ -5,10 +5,10 @@ from django.db import IntegrityError, transaction
 # format_html arma HTML escapando los valores que se le pasan.
 from django.utils.html import format_html
 # Versiones de Unfold de las clases del admin: así las pantallas toman su diseño.
-from unfold.admin import ModelAdmin
+from unfold.admin import ModelAdmin, TabularInline, StackedInline
 
-from .forms import ColorForm, MaterialForm
-from .models import Categoria, Color, Material
+from .forms import ColorForm, MaterialForm, ProductoForm, TamanoFormSet
+from .models import Categoria, Color, Material, Producto, Tamano
 
 
 class EliminadosFilter(admin.SimpleListFilter):
@@ -123,6 +123,40 @@ class CategoriaAdmin(BorradoLogicoAdmin):
     # Campos en los que busca el buscador del listado.
     search_fields = ['nombre']
     # Completa el slug a partir del nombre mientras se escribe (sin acentos ni espacios).
+    prepopulated_fields = {'slug': ['nombre']}
+
+
+class TamanoInline(StackedInline):
+    """Tamaños dentro del modelo. Las unidades (cm, litros) ya están en los nombres de los campos."""
+
+    model = Tamano
+    formset = TamanoFormSet
+    fields = ['nombre', 'ancho_cm', 'alto_cm', 'profundidad_cm', 'capacidad_litros', 'orden']
+    # Sin filas vacías de más: se agregan con el botón.
+    extra = 0
+    # Plantilla que Unfold muestra arriba de la tabla, con la ayuda.
+    template_before = 'catalogo/admin/tamanos_ayuda.html'
+
+
+@admin.register(Producto)
+class ProductoAdmin(BorradoLogicoAdmin):
+    """Panel de modelos (Producto en el código), con sus tamaños.
+
+    "Publicado" no se edita desde el listado: publicar va a tener una regla (bloque 8).
+    """
+
+    form = ProductoForm
+    inlines = [TamanoInline]
+    list_display = ['nombre', 'categoria', 'activo', 'destacado']
+    list_editable = ['destacado']
+    list_filter = ['categoria', 'activo', 'destacado']
+    search_fields = ['nombre']
+    # Trae la categoría en la misma consulta del listado.
+    list_select_related = ['categoria']
+    fieldsets = [
+        ('Datos', {'fields': ['categoria', 'nombre', 'slug', 'descripcion']}),
+        ('Opciones', {'fields': ['destacado', 'activo']}),
+    ]
     prepopulated_fields = {'slug': ['nombre']}
 
 

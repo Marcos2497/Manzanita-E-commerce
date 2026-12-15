@@ -1,6 +1,10 @@
-"""Funciones para crear datos de prueba con lo mínimo obligatorio."""
+"""Funciones para crear datos de prueba con lo mínimo obligatorio, y la base de los tests del panel."""
 
 from decimal import Decimal
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
 
 from catalogo.models import Categoria, Color, Imagen, Material, Producto, Tamano, Variante
 
@@ -55,3 +59,24 @@ def crear_fotos(producto, color, cantidad):
         )
         for i in range(cantidad)
     ]
+
+
+# En los tests no se corre collectstatic, así que el manifiesto de WhiteNoise no existe.
+# El panel se prueba con el almacenamiento de estáticos simple de Django.
+@override_settings(
+    STORAGES={
+        **settings.STORAGES,
+        'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+    }
+)
+class PanelTestCase(TestCase):
+    """Base para los tests del panel: un superusuario con la sesión iniciada."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.superusuario = get_user_model().objects.create_superuser(
+            'duena', 'duena@example.com', 'clave-de-prueba'
+        )
+
+    def setUp(self):
+        self.client.force_login(self.superusuario)

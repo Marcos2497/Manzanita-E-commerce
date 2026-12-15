@@ -1,9 +1,13 @@
 # Formularios propios del panel del catálogo.
 from django import forms
+from django.core.exceptions import ValidationError
+from django.db.models import Q
+# Formset base de los inlines de Unfold (agrega paginación); el de tamaños hereda de él.
+from unfold.forms import PaginationInlineFormSet
 # Clases de Unfold para que los campos declarados acá tomen el mismo diseño que el resto.
 from unfold.widgets import COLOR_CLASSES, UnfoldBooleanWidget
 
-from .models import Color, Material
+from .models import Categoria, Color, Material, Producto, Variante
 
 # Texto de ayuda del campo "activo" en colores y materiales.
 AYUDA_DESACTIVAR_COLOR = 'Si el color ya no se usa, desactivalo en vez de borrarlo.'
@@ -66,3 +70,47 @@ class MaterialForm(forms.ModelForm):
         model = Material
         fields = ['nombre', 'activo']
         help_texts = {'activo': AYUDA_DESACTIVAR_MATERIAL}
+
+
+class ProductoForm(forms.ModelForm):
+    """Formulario de modelo: en el selector de categoría, solo las activas y no eliminadas."""
+
+    class Meta:
+        model = Producto
+        fields = ['categoria', 'nombre', 'slug', 'descripcion', 'destacado', 'activo']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'categoria' not in self.fields:
+            return
+        disponibles = Q(activa=True, eliminado_en__isnull=True)
+        # Si el modelo ya está en una categoría que después se desactivó o eliminó, se
+        # sigue mostrando: si no, el formulario no dejaría guardar ningún otro cambio.
+        if self.instance.categoria_id:
+            disponibles |= Q(pk=self.instance.categoria_id)
+        self.fields['categoria'].queryset = Categoria.todos.filter(disponibles)
+
+
+class TamanoFormSet(PaginationInlineFormSet):
+    """Tamaños de un modelo. Un tamaño en uso no se puede borrar (PROTECT en la base)."""
+
+    def clean(self):
+        # Este chequeo va antes de super().clean(): el admin de Django ya frena el borrado
+        # de un tamaño protegido, pero con un mensaje técnico ("provocaría la eliminación de
+        # los siguientes objetos relacionados protegidos…") que taparía a este.
+        errores = []
+        for form in self.forms:
+            if not (self.can_delete and self._should_delete_form(form) and form.instance.pk):
+                continue
+            # Variante.todos incluye las eliminadas: la base también las cuenta.
+            en_uso = Variante.todos.filter(tamano=form.instance).count()
+            if en_uso:
+                # El nombre guardado, por si la dueña también lo cambió en la fila.
+                nombre = form.initial.get('nombre', form.instance.nombre)
+                lo_usan = 'lo usa 1 variante' if en_uso == 1 else f'lo usan {en_uso} variantes'
+                errores.append(
+                    f'No se puede borrar el tamaño «{nombre}» porque {lo_usan}.'
+                )
+        if errores:
+            raise ValidationError(errores)
+        super().clean()
