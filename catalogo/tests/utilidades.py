@@ -1,10 +1,16 @@
-"""Funciones para crear datos de prueba con lo mínimo obligatorio, y la base de los tests del panel."""
+"""Funciones para crear datos de prueba con lo mínimo obligatorio, y las bases de los tests
+del panel y de las fotos."""
 
+import shutil
+import tempfile
 from decimal import Decimal
+from io import BytesIO
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
+from PIL import Image
 
 from catalogo.models import Categoria, Color, Imagen, Material, Producto, Tamano, Variante
 
@@ -80,3 +86,40 @@ class PanelTestCase(TestCase):
 
     def setUp(self):
         self.client.force_login(self.superusuario)
+
+
+class MediaTemporalMixin:
+    """Las fotos de los tests van a una carpeta temporal en disco, que se borra al final.
+
+    También fuerza el disco local aunque R2_BUCKET esté en el entorno: los tests nunca
+    escriben en el bucket.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.media_root = tempfile.mkdtemp(prefix='manzanitas-media-')
+        cls.addClassCleanup(shutil.rmtree, cls.media_root, ignore_errors=True)
+        configuracion = override_settings(
+            MEDIA_ROOT=cls.media_root,
+            STORAGES={
+                'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+                'staticfiles': {
+                    'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'
+                },
+            },
+        )
+        configuracion.enable()
+        cls.addClassCleanup(configuracion.disable)
+        super().setUpClass()
+
+
+def foto_de_prueba(
+    ancho=800, alto=600, formato='JPEG', modo='RGB', nombre=None, exif=None
+):
+    """Una foto generada en memoria, como la que sube el navegador."""
+    imagen = Image.new(modo, (ancho, alto), color=(214, 40, 106, 128)[: len(modo)])
+    contenido = BytesIO()
+    opciones = {'exif': exif} if exif is not None else {}
+    imagen.save(contenido, formato, **opciones)
+    nombre = nombre or f'foto.{formato.lower()}'
+    return SimpleUploadedFile(nombre, contenido.getvalue(), content_type=f'image/{formato.lower()}')

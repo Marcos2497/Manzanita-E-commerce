@@ -1,11 +1,15 @@
 """Modelos del catálogo. Diseño en docs/decisiones/0006-diseno-catalogo.md y docs/db/modelo.dbml."""
 
+import uuid
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
 from django.utils import timezone
+
+from .imagenes import optimizar_foto
 
 
 # Los unique del catálogo son parciales: solo entre filas no eliminadas, así un slug
@@ -458,3 +462,53 @@ class Imagen(models.Model):
 
     def __str__(self):
         return self.texto_alternativo or self.archivo.name
+
+    def _archivo_es_nuevo(self):
+        """True si se acaba de asignar un archivo subido (todavía no está en el storage)."""
+        return bool(self.archivo) and not self.archivo._committed
+
+    def clean(self):
+        super().clean()
+        # Se optimiza acá para mostrar los errores en el campo de la foto (en el panel,
+        # en vez de un error 500). save() reusa el resultado y no la procesa dos veces.
+        if self._archivo_es_nuevo():
+            try:
+                self._foto_optimizada = (self.archivo.file, optimizar_foto(self.archivo))
+            except ValidationError as error:
+                raise ValidationError({'archivo': error.messages}) from error
+
+    def save(self, *args, **kwargs):
+        """Optimiza la foto solo si el archivo es nuevo: cambiar el orden o el color no la toca."""
+        archivo_viejo = None
+        if self._archivo_es_nuevo():
+            archivo_original, optimizada = getattr(self, '_foto_optimizada', (None, None))
+            if archivo_original is not self.archivo.file:
+                # No pasó por clean() (ej. se creó por código): se optimiza acá.
+                optimizada = optimizar_foto(self.archivo)
+            self._foto_optimizada = (None, None)
+            if self.pk:
+                archivo_viejo = (
+                    Imagen.objects.filter(pk=self.pk).values_list('archivo', flat=True).first()
+                )
+            nombre = f'{self.producto.slug}-{uuid.uuid4().hex[:8]}.webp'
+            # upload_to agrega la carpeta: productos/<slug>-<uuid corto>.webp
+            self.archivo.save(nombre, optimizada, save=False)
+        super().save(*args, **kwargs)
+        if archivo_viejo and archivo_viejo != self.archivo.name:
+            self._borrar_del_storage(archivo_viejo)
+
+    def delete(self, *args, **kwargs):
+        nombre = self.archivo.name
+        resultado = super().delete(*args, **kwargs)
+        if nombre:
+            self._borrar_del_storage(nombre)
+        return resultado
+
+    def _borrar_del_storage(self, nombre):
+        """Borra un archivo del storage (R2 o disco) recién cuando se confirma la transacción.
+
+        Si la transacción se deshace, el archivo queda: la fila lo sigue usando. Así no
+        quedan fotos huérfanas en R2 ni filas que apuntan a archivos borrados.
+        """
+        storage = self.archivo.storage
+        transaction.on_commit(lambda: storage.delete(nombre))
